@@ -11,6 +11,11 @@ interface ContactDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(contact: ContactEntity): Long
 
+    /** In-place update for existing contacts: REPLACE would delete+recreate
+     *  the row, cascading away tag assignments and detaching calls. */
+    @androidx.room.Update
+    suspend fun update(contact: ContactEntity)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(contacts: List<ContactEntity>)
 

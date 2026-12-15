@@ -18,6 +18,10 @@ class Settings(BaseSettings):
     @field_validator("jwt_secret")
     @classmethod
     def _reject_placeholder_secret(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError(
+                "JWT_SECRET is empty; generate a real secret with: openssl rand -hex 32"
+            )
         if value.strip().lower().startswith(("changeme", "change-me", "change_me")):
             raise ValueError(
                 "JWT_SECRET is still set to a placeholder value; "

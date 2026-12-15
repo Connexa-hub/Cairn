@@ -62,7 +62,7 @@ Full detail in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) §6–7.
   Settings hub (Backup/Security/Appearance/Database Health), and
   passphrase-encrypted local + cloud backup with restore. Verified by a
   real build: `assembleDebug`, `assembleRelease` (R8), `lintDebug`
-  (0 errors), and 11 JVM unit tests all pass; CI runs the same checks.
+  (0 errors), and 12 JVM unit tests all pass; CI runs the same checks.
 - Backend: FastAPI zero-knowledge backup service; 9 pytest tests pass and
   the Docker image builds in CI. `JWT_SECRET` is required (no fallback).
 - Toolchain: Gradle 8.14.9, AGP 8.13.2, Kotlin 2.3.20, KSP 2.3.15,

@@ -30,10 +30,14 @@ class CallArchiveWorker @AssistedInject constructor(
     @Assisted params: WorkerParameters,
     private val callLogRepository: CallLogRepository,
     private val contactRepository: ContactRepository,
+    private val contactsImporter: ContactsImporter,
     private val preferences: PreferencesRepository
 ) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
+        // Refresh contacts first so new/edited contacts link to calls even
+        // on periodic runs (not only after the permission flow).
+        try { contactsImporter.importAll() } catch (_: Exception) { }
         return try {
             val watermark = preferences.current().lastArchivedCallTimestamp
             val since = if (watermark > 0) watermark - REWIND_MS else 0L

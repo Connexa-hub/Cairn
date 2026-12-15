@@ -73,7 +73,10 @@ class BackupRepository @Inject constructor(
     }
 
     fun listLocalBackups(): List<File> =
-        backupDir.listFiles { f -> f.extension == "enc" }?.sortedByDescending { it.lastModified() }.orEmpty()
+        // pre_restore.db.enc is the raw device-encrypted safety copy, not a
+        // CAIRN1 passphrase backup; never offer it for restore.
+        backupDir.listFiles { f -> f.extension == "enc" && f.name != "pre_restore.db.enc" }
+            ?.sortedByDescending { it.lastModified() }.orEmpty()
 
     fun deleteLocalBackup(file: File): Boolean = file.delete()
 
@@ -110,6 +113,11 @@ class BackupRepository @Inject constructor(
                 net.zetetic.database.sqlcipher.SQLiteDatabase.OPEN_READWRITE, null
             )
             try {
+                // System call-log ids are per-device; a restored archive's ids
+                // would collide with this device's own sequence and silently
+                // drop new calls via the unique index. Clear them (the
+                // composite dedupe index still prevents duplicates).
+                try { raw.execSQL("UPDATE call_logs SET systemCallId = NULL") } catch (_: Exception) { }
                 raw.execSQL("PRAGMA rekey = '${devicePassphrase.replace("'", "''")}'")
             } finally {
                 raw.close()
@@ -124,6 +132,11 @@ class BackupRepository @Inject constructor(
             File(dbFile.path + "-shm").delete()
             staged.copyTo(dbFile, overwrite = true)
             staged.delete()
+            // The restored archive may be older than this device's watermark;
+            // reset it so the next archival run re-reads the full system log
+            // (dedupe indexes absorb the overlap) instead of skipping calls
+            // made after the backup was taken.
+            preferences.setLastArchivedCallTimestamp(0L)
         }
 
     // ---- Cloud backup (optional, user's own backend) ----

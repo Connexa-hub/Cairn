@@ -1,7 +1,7 @@
 # Releasing Cairn
 
 The code compiles, lints, and passes tests locally and in CI (verified
-2026-12-16: `assembleDebug`, `assembleRelease`, `lintDebug`, 11 Android
+2026-12-16: `assembleDebug`, `assembleRelease`, `lintDebug`, 12 Android
 unit tests, 9 backend tests, backend Docker build). This doc is the exact
 sequence to go from that verified code to "a signed APK someone can
 install," and to get the backend live on Render. The remaining steps need

@@ -51,6 +51,12 @@ class SearchQueryParserTest {
         assertNull(parsed.freeText)
     }
 
+    @Test fun nameContainingMonthSubstringIsNotAMonth() {
+        val parsed = SearchQueryParser.parse("Amy", 2026, today)
+        assertNull(parsed.yearMonth)
+        assertEquals("amy", parsed.freeText)
+    }
+
     @Test fun punctuationOnlyHasNoFreeTextTokens() {
         val parsed = SearchQueryParser.parse("!!!", 2026, today)
         // buildRawQuery must not produce an invalid FTS MATCH

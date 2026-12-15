@@ -70,9 +70,11 @@ object SearchQueryParser {
         }
 
         for ((name, m) in monthNames) {
-            if (text.contains(name)) {
+            // Whole-token match only: "Amy" must not parse as May.
+            val token = Regex("\\b" + name + "\\b")
+            if (token.containsMatchIn(text)) {
                 month = m
-                text = text.replace(name, " ")
+                text = token.replace(text, " ")
                 break
             }
         }

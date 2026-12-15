@@ -192,7 +192,7 @@ class ContactsImporter @Inject constructor(
                     updatedAt = now
                 )
                 val localId = if (existing != null) {
-                    contactDao.upsert(entity); existing.id
+                    contactDao.update(entity); existing.id
                 } else {
                     contactDao.upsert(entity)
                 }

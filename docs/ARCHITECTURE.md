@@ -275,7 +275,7 @@ with local + cloud restore, full FastAPI backend with auth/backup routers,
 Dockerfile, render.yaml, GitHub Actions CI.
 
 Verification: `assembleDebug` + `assembleRelease` (R8) build, `lintDebug`
-0 errors, 11 Android JVM unit tests and 9 backend pytest tests pass,
+0 errors, 12 Android JVM unit tests and 9 backend pytest tests pass,
 backend Docker image builds in CI. Toolchain: Gradle 8.14.9, AGP 8.13.2,
 Kotlin 2.3.20, KSP 2.3.15, JDK 17, SDK 36/26.
 
