@@ -1,34 +1,24 @@
 # Releasing Cairn
 
-This repo builds nothing locally by design of how you got it — the actual
-compile/link/test/sign happens on GitHub's runners, which have the network
-access to pull the Android SDK, Gradle, and every dependency. This doc is
-the exact sequence to go from "code in a folder" to "a real APK someone can
-install," and to get the backend live on Render.
+The code compiles, lints, and passes tests locally and in CI (verified
+2026-12-16: `assembleDebug`, `assembleRelease`, `lintDebug`, 12 Android
+unit tests, 9 backend tests, backend Docker build). This doc is the exact
+sequence to go from that verified code to "a signed APK someone can
+install," and to get the backend live on Render. The remaining steps need
+your accounts and secrets, which is why they are not automated.
 
-## 1. Push this repo to GitHub
+## 1. CI
 
-```bash
-cd cairn
-git init
-git add .
-git commit -m "Initial commit: Cairn app + backend"
-gh repo create cairn --private --source=. --push
-# or: create the repo on github.com, then
-#   git remote add origin git@github.com:<you>/cairn.git
-#   git branch -M main && git push -u origin main
-```
+**Android CI** and **Backend CI** (`.github/workflows/android-ci.yml`,
+`backend-ci.yml`) run automatically on every push/PR touching their
+paths: lint, unit tests, debug APK, release APK (Android); pytest +
+Docker build (backend). Both are green as of 2026-12-16. Toolchain is
+pinned: Gradle 8.14.9, AGP 8.13.2, Kotlin 2.3.20, KSP 2.3.15, JDK 17.
 
-At this point **Android CI** and **Backend CI**
-(`.github/workflows/android-ci.yml`, `backend-ci.yml`) already run
-automatically on every push/PR — check the **Actions** tab. This is your
-first real signal the code actually compiles: it didn't in this sandbox,
-because the sandbox has no network. GitHub's runners do.
-
-If Android CI fails, it's almost certainly a dependency-version mismatch
-(AGP/Kotlin/Compose compiler compatibility) — check the log, it'll name
-the exact line. That's normal for a from-scratch scaffold and expected to
-need one or two iterations; it's not a sign the architecture is wrong.
+Note: `android/gradle/wrapper/gradle-wrapper.jar` is not in the repo (see
+`android/gradle/wrapper/README.txt`); CI provisions Gradle 8.14.9 and
+`gradlew` execs it. For local builds use Android Studio or a system
+Gradle 8.14.9.
 
 ## 2. Generate a real signing keystore (one time)
 
@@ -106,10 +96,11 @@ itself directly from your GitHub repo:
    integration behavior once connected — no extra workflow needed).
 4. Confirm it's alive: `curl https://<your-service>.onrender.com/health`
    should return `{"status":"ok"}`.
-5. Point the Android app at it: currently the base URL is a constant in
-   `AppModule.kt` (`DEFAULT_BASE_URL`) — update it to your real Render URL
-   before cutting a release tag, or wire it to a user-editable setting in
-   the Backup screen (marked as a TODO there).
+5. Point the Android app at it: in the app, **Settings → Backup**, set the
+   backend URL to your real Render HTTPS URL and save (it is stored on
+   device; the compiled-in default is a placeholder). Then register/sign
+   in from the same screen and run a create-and-upload + restore cycle to
+   verify end to end.
 
 ## What "done" looks like
 

@@ -1,12 +1,19 @@
 package com.cairn.app.data.local.entity
 
 import androidx.room.Entity
+import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
 @Entity(
     tableName = "contacts",
-    indices = [Index("displayName"), Index("isFavorite")]
+    indices = [
+        Index("displayName"),
+        Index("isFavorite"),
+        // One Cairn contact per Android contact: re-import updates in place
+        // instead of duplicating the address book on every sync.
+        Index(value = ["androidLookupKey"], unique = true)
+    ]
 )
 data class ContactEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -23,18 +30,30 @@ data class ContactEntity(
 
 @Entity(
     tableName = "phone_numbers",
-    indices = [Index("contactId"), Index("normalizedNumber")]
+    foreignKeys = [ForeignKey(
+        entity = ContactEntity::class, parentColumns = ["id"], childColumns = ["contactId"],
+        onDelete = ForeignKey.CASCADE
+    )],
+    indices = [Index("contactId"), Index("normalizedNumber"),
+        Index(value = ["contactId", "normalizedNumber"], unique = true)]
 )
 data class PhoneNumberEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val contactId: Long,
     val number: String,
-    /** Digits-only, no country-code assumptions beyond stripping symbols — used for search & join to call_logs */
+    /** Digits-only, country-code prefix preserved when present — used for search & join to call_logs */
     val normalizedNumber: String,
     val label: String = "mobile" // mobile | home | work | other
 )
 
-@Entity(tableName = "emails", indices = [Index("contactId")])
+@Entity(
+    tableName = "emails",
+    foreignKeys = [ForeignKey(
+        entity = ContactEntity::class, parentColumns = ["id"], childColumns = ["contactId"],
+        onDelete = ForeignKey.CASCADE
+    )],
+    indices = [Index("contactId"), Index(value = ["contactId", "address"], unique = true)]
+)
 data class EmailEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val contactId: Long,
@@ -42,7 +61,14 @@ data class EmailEntity(
     val label: String = "other"
 )
 
-@Entity(tableName = "addresses", indices = [Index("contactId")])
+@Entity(
+    tableName = "addresses",
+    foreignKeys = [ForeignKey(
+        entity = ContactEntity::class, parentColumns = ["id"], childColumns = ["contactId"],
+        onDelete = ForeignKey.CASCADE
+    )],
+    indices = [Index("contactId")]
+)
 data class AddressEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val contactId: Long,
@@ -54,16 +80,20 @@ data class AddressEntity(
     val label: String = "home"
 )
 
-@Entity(tableName = "tags")
+@Entity(tableName = "tags", indices = [Index(value = ["name"], unique = true)])
 data class TagEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
-    val colorHex: String = "#6750A4"
+    val colorHex: String = "#FF7A33"
 )
 
 @Entity(
     tableName = "contact_tags",
     primaryKeys = ["contactId", "tagId"],
+    foreignKeys = [
+        ForeignKey(entity = ContactEntity::class, parentColumns = ["id"], childColumns = ["contactId"], onDelete = ForeignKey.CASCADE),
+        ForeignKey(entity = TagEntity::class, parentColumns = ["id"], childColumns = ["tagId"], onDelete = ForeignKey.CASCADE)
+    ],
     indices = [Index("tagId")]
 )
 data class ContactTagCrossRef(

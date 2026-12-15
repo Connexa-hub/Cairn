@@ -23,14 +23,16 @@ fun DatabaseHealthScreen(onBack: () -> Unit, viewModel: DatabaseHealthViewModel 
         }
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).padding(16.dp)) {
+            ListItem(headlineContent = { Text("Archive size") }, supportingContent = { Text("${state.databaseSizeKb} KB · ${state.totalCalls} calls · ${state.totalContacts} contacts") })
+            HorizontalDivider()
             ListItem(headlineContent = { Text("Integrity check") }, supportingContent = { Text(state.integrityStatus) })
             HorizontalDivider()
-            Button(onClick = viewModel::runIntegrityCheck, modifier = Modifier.fillMaxWidth()) { Text("Run integrity check") }
+            Button(onClick = viewModel::runIntegrityCheck, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) { Text("Run integrity check") }
             Spacer(Modifier.height(8.dp))
-            OutlinedButton(onClick = viewModel::vacuum, modifier = Modifier.fillMaxWidth()) { Text("Optimize database (VACUUM)") }
+            OutlinedButton(onClick = viewModel::vacuum, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) { Text("Optimize database (VACUUM)") }
             Spacer(Modifier.height(16.dp))
             Text(
-                "If corruption is ever detected, Cairn will offer to restore automatically from your most recent encrypted local backup.",
+                "If corruption is ever detected, restore from an encrypted backup in Settings > Backup & Restore. Keep a recent backup somewhere safe.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

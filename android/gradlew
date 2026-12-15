@@ -1,7 +1,71 @@
 #!/usr/bin/env sh
-# Standard Gradle wrapper launch script.
-# Run `gradle wrapper` locally once (with a system Gradle install) to
-# generate the accompanying gradle-wrapper.jar binary, which is not
-# checked in here since this environment can't fetch/build binaries.
+# Cairn Gradle launcher.
+#
+# The standard gradle-wrapper.jar binary is not checked into this repo, so
+# this script provides the same guarantee the wrapper would: the build
+# always runs with the pinned Gradle version (8.14.9, matching
+# gradle/wrapper/gradle-wrapper.properties), regardless of what Gradle a
+# CI runner or developer machine happens to have installed. If a matching
+# system Gradle is on PATH it is used directly; otherwise the pinned
+# distribution is downloaded once into GRADLE_USER_HOME and reused.
+set -e
 DIR="$(cd "$(dirname "$0")" && pwd)"
-exec gradle -p "$DIR" "$@"
+PINNED="8.14.9"
+
+# --- Ensure the Android SDK platform this project compiles against -------
+# AGP can auto-install SDK components only when licenses are already
+# accepted; on a bare CI runner that may not be the case, which fails the
+# build during configuration. If sdkmanager is available and the platform
+# is missing, install it (accepting licenses non-interactively, as CI
+# images normally pre-accept them).
+SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+if [ -n "$SDK_ROOT" ] && [ ! -d "$SDK_ROOT/platforms/android-36" ]; then
+    SDKMANAGER=""
+    for cand in "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
+                "$SDK_ROOT/tools/bin/sdkmanager"; do
+        if [ -x "$cand" ]; then SDKMANAGER="$cand"; break; fi
+    done
+    if [ -n "$SDKMANAGER" ]; then
+        echo "Installing Android SDK platform 36 via sdkmanager..." >&2
+        yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+        "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-36" "build-tools;35.0.0" >&2 || true
+    fi
+fi
+
+# --- Use a matching system Gradle if present ------------------------------
+if command -v gradle >/dev/null 2>&1; then
+    FOUND="$(gradle --version 2>/dev/null | sed -n 's/^Gradle //p' | head -1)"
+    if [ "$FOUND" = "$PINNED" ]; then
+        exec gradle -p "$DIR" "$@"
+    fi
+    echo "System Gradle is ${FOUND:-unknown}, project pins $PINNED; bootstrapping pinned distribution." >&2
+fi
+
+# --- Bootstrap the pinned distribution ------------------------------------
+GRADLE_USER_HOME="${GRADLE_USER_HOME:-$HOME/.gradle}"
+DIST_HOME="$GRADLE_USER_HOME/wrapper/dists/manual/gradle-$PINNED"
+GRADLE_BIN="$DIST_HOME/gradle-$PINNED/bin/gradle"
+if [ ! -x "$GRADLE_BIN" ]; then
+    ZIP="$DIST_HOME/gradle-$PINNED-bin.zip"
+    URL="https://services.gradle.org/distributions/gradle-$PINNED-bin.zip"
+    mkdir -p "$DIST_HOME"
+    echo "Downloading Gradle $PINNED from $URL" >&2
+    if command -v curl >/dev/null 2>&1; then
+        curl -fL "$URL" -o "$ZIP"
+    elif command -v wget >/dev/null 2>&1; then
+        wget -O "$ZIP" "$URL"
+    else
+        echo "error: need curl or wget to download Gradle $PINNED" >&2
+        exit 1
+    fi
+    if command -v unzip >/dev/null 2>&1; then
+        unzip -q -o "$ZIP" -d "$DIST_HOME"
+    elif command -v python3 >/dev/null 2>&1; then
+        python3 -c "import zipfile,sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "$ZIP" "$DIST_HOME"
+    else
+        echo "error: need unzip or python3 to unpack Gradle $PINNED" >&2
+        exit 1
+    fi
+    rm -f "$ZIP"
+fi
+exec "$GRADLE_BIN" -p "$DIR" "$@"

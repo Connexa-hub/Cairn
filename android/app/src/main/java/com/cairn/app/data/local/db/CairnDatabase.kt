@@ -5,7 +5,6 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
-import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.cairn.app.data.local.dao.CallLogDao
 import com.cairn.app.data.local.dao.ContactDao
@@ -23,8 +22,7 @@ import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
         ContactTagCrossRef::class,
         NoteEntity::class,
         CallLogEntity::class,
-        CallLogFts::class,
-        StatsCacheEntity::class
+        CallLogFts::class
     ],
     version = 1,
     // exportSchema disabled: Room's schema round-trip (exporting, then
@@ -65,6 +63,34 @@ abstract class CairnDatabase : RoomDatabase() {
         openHelper.writableDatabase.execSQL("VACUUM")
     }
 
+    /** Flush the WAL into the main DB file so a file-level export is consistent. */
+    fun checkpointBlocking() {
+        openHelper.writableDatabase.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() }
+    }
+
+    /**
+     * Export a plaintext copy of the database to [targetPath] via SQLCipher's
+     * sqlcipher_export. The live DB stays encrypted with the device key; the
+     * export is what BackupCrypto then encrypts under the user's backup
+     * passphrase, which is what makes a backup restorable on a new device.
+     * Caller must delete the export as soon as it has been encrypted.
+     */
+    fun exportPlaintextBlocking(targetPath: String) {
+        checkpointBlocking()
+        val db = openHelper.writableDatabase
+        val escaped = targetPath.replace("'", "''")
+        db.execSQL("ATTACH DATABASE '$escaped' AS plaintext KEY ''")
+        try {
+            db.query("SELECT sqlcipher_export('plaintext')").use { it.moveToFirst() }
+        } finally {
+            db.execSQL("DETACH DATABASE plaintext")
+        }
+    }
+
+    /** Database file size in bytes (main file only), for the DB Health screen. */
+    fun databaseFileSizeBytes(context: Context): Long =
+        context.getDatabasePath(DB_NAME).length()
+
     companion object {
         const val DB_NAME = "cairn_encrypted.db"
 
@@ -74,6 +100,14 @@ abstract class CairnDatabase : RoomDatabase() {
             instance ?: synchronized(this) {
                 instance ?: build(context, keyManager).also { instance = it }
             }
+
+        /** Close and forget the singleton (used by backup restore before swapping the DB file). */
+        fun closeInstance() {
+            synchronized(this) {
+                instance?.close()
+                instance = null
+            }
+        }
 
         private fun build(context: Context, keyManager: DbKeyManager): CairnDatabase {
             // Loads the native SQLCipher libs; safe to call repeatedly.
@@ -91,27 +125,15 @@ abstract class CairnDatabase : RoomDatabase() {
                 .addCallback(object : Callback() {
                     override fun onOpen(db: SupportSQLiteDatabase) {
                         super.onOpen(db)
-                        // WAL improves concurrent read/write throughput at 500K+ rows
-                        db.execSQL("PRAGMA journal_mode=WAL")
+                        // WAL improves concurrent read/write throughput at 500K+ rows.
+                        // journal_mode returns a row, so it must go through query(),
+                        // not execSQL (which throws on row-returning PRAGMAs).
+                        db.query("PRAGMA journal_mode=WAL").use { it.moveToFirst() }
                         db.execSQL("PRAGMA synchronous=NORMAL")
                     }
                 })
-                .addMigrations(*ALL_MIGRATIONS)
                 .build()
         }
 
-        /**
-         * Every schema change ships an explicit migration — never
-         * fallbackToDestructiveMigration(), since this is a 10-year archive
-         * and data loss on upgrade is unacceptable.
-         */
-        private val MIGRATION_1_2 = object : Migration(1, 2) {
-            override fun migrate(db: SupportSQLiteDatabase) {
-                // Placeholder for the first real schema change, e.g.:
-                // db.execSQL("ALTER TABLE call_logs ADD COLUMN isSpamReported INTEGER NOT NULL DEFAULT 0")
-            }
-        }
-
-        val ALL_MIGRATIONS = arrayOf(MIGRATION_1_2)
     }
 }

@@ -1,6 +1,7 @@
 package com.cairn.app.data.local.entity
 
 import androidx.room.Entity
+import androidx.room.ForeignKey
 import androidx.room.Fts4
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -13,16 +14,30 @@ enum class CallType {
  * The permanent archive row. Once written, call_logs rows are treated as
  * append-mostly: only `note` and `contactId` (on re-link) are ever updated.
  * This is the table millions of rows accumulate in over years.
+ *
+ * [systemCallId] is Android's CallLog.Calls._ID and carries a unique index:
+ * it is the dedupe key that makes re-running the archiver idempotent. The
+ * composite unique index is a second line of defence for rows whose system
+ * id is unavailable (e.g. restored/imported data).
  */
 @Entity(
     tableName = "call_logs",
+    foreignKeys = [ForeignKey(
+        entity = ContactEntity::class, parentColumns = ["id"], childColumns = ["contactId"],
+        onDelete = ForeignKey.SET_NULL
+    )],
     indices = [
         Index("timestampEpoch"),
         Index("normalizedNumber"),
         Index("contactId"),
         Index(value = ["callType", "timestampEpoch"]),
         // Covering index for the hot path: reverse-chronological keyset pagination
-        Index(value = ["timestampEpoch", "id"])
+        Index(value = ["timestampEpoch", "id"]),
+        Index(value = ["systemCallId"], unique = true),
+        Index(
+            value = ["timestampEpoch", "normalizedNumber", "callType", "durationSeconds"],
+            unique = true
+        )
     ]
 )
 data class CallLogEntity(
@@ -38,6 +53,8 @@ data class CallLogEntity(
     val note: String? = null,
     /** Snapshot of the contact's name at archive-time, so history stays readable even if the contact is later deleted/renamed */
     val contactNameSnapshot: String? = null,
+    /** Android CallLog.Calls._ID at archive time; null for rows not sourced from the system log. */
+    val systemCallId: Long? = null,
     val createdAt: Long = System.currentTimeMillis()
 )
 
@@ -53,11 +70,4 @@ data class CallLogFts(
     val normalizedNumber: String,
     val contactNameSnapshot: String?,
     val note: String?
-)
-
-/** Lightweight incrementally-maintained counters so Dashboard never runs COUNT(*) over millions of rows. */
-@Entity(tableName = "stats_cache")
-data class StatsCacheEntity(
-    @PrimaryKey val key: String, // e.g. "total_calls", "total_duration_seconds"
-    val longValue: Long = 0
 )

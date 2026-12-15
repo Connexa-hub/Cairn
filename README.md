@@ -22,11 +22,10 @@ cairn/
   architecture, API spec** → [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
 - **Run the Android app locally** → open `android/` in Android Studio
   (Koala+), let it sync, run on a device/emulator running API 26+.
-- **Get a real, installable release build** → this sandbox has no network
-  access, so nothing here has actually been compiled yet. GitHub Actions
-  does have network access and is where the real build happens — see
-  [`RELEASE.md`](RELEASE.md) for the exact push-to-tag-to-installable-APK
-  steps.
+- **Get a real, installable release build** → see [`RELEASE.md`](RELEASE.md)
+  for the exact keystore → secrets → tag → installable-APK steps. The app
+  compiles, lints, and passes its unit tests both locally and in GitHub
+  Actions (see Project status below).
 - **Run the backend** (optional, only needed for cross-device encrypted
   backup) → see [`backend/README.md`](backend/README.md).
 
@@ -53,16 +52,26 @@ Full detail in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) §6–7.
 
 ## Project status
 
-This is a working foundation, not a finished, store-ready app: the core
-architecture (schema, FTS search, encryption, repositories, navigation,
-and the primary screens — Home/Search/Timeline/Contact Detail/Dashboard)
-is implemented and wired end-to-end. Several screens are intentionally
-left as clearly-marked simple stubs (Onboarding pager, Tags drag-assign
-UI, Archive Explorer filter chips, launcher icon artwork) — see inline
-`// TODO`s. The backend is complete and tested. **None of it has been
-compiled yet** — this was written in a sandbox with no network access;
-see [`RELEASE.md`](RELEASE.md) to get a real compiled, signed, installable
-build via GitHub Actions.
+**v1.0.0, deployment-ready pending signing + device testing.** As of
+2026-12-16 the full stack is implemented and verified:
+
+- Android: contacts import (idempotent, by lookup key), call archival
+  (deduplicated, watermark-persisted), FTS + natural-language search,
+  onboarding/permissions, biometric/device-credential lock with auto-lock,
+  Tags (create/assign/delete), Archive Explorer (type/year filters),
+  Settings hub (Backup/Security/Appearance/Database Health), and
+  passphrase-encrypted local + cloud backup with restore. Verified by a
+  real build: `assembleDebug`, `assembleRelease` (R8), `lintDebug`
+  (0 errors), and 12 JVM unit tests all pass; CI runs the same checks.
+- Backend: FastAPI zero-knowledge backup service; 9 pytest tests pass and
+  the Docker image builds in CI. `JWT_SECRET` is required (no fallback).
+- Toolchain: Gradle 8.14.9, AGP 8.13.2, Kotlin 2.3.20, KSP 2.3.15,
+  JDK 17, compile/target SDK 36, min SDK 26.
+
+What is *not* done yet (needs the owner's accounts/device — see
+[`RELEASE.md`](RELEASE.md)): production signing keystore + GitHub secrets,
+Render deployment of the backend, on-device testing with real
+contacts/call history, and Play Store submission if desired.
 
 ## License
 

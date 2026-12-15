@@ -1,12 +1,13 @@
-The real gradle-wrapper.jar binary isn't included here (this repo was
-authored in a sandbox with no network access to fetch it). Two ways to fix:
+The standard gradle-wrapper.jar binary is not checked into this repo.
+Instead, ../gradlew is a small POSIX shell launcher that guarantees the
+pinned Gradle version (8.14.9, matching gradle-wrapper.properties): it
+uses a matching system Gradle if one is on PATH, otherwise downloads the
+pinned distribution from services.gradle.org into GRADLE_USER_HOME and
+reuses it. It also installs the Android SDK platform 36 via sdkmanager
+when ANDROID_HOME is set but the platform is missing (bare CI runners).
 
-1. Run `gradle wrapper --gradle-version 9.7` once, locally or in Android
-   Studio, on a machine with Gradle + network — this generates the real
-   gradle-wrapper.jar and gradlew.bat and you commit them.
-2. Or just don't worry about it: GitHub's gradle/actions/setup-gradle
-   action (used in .github/workflows/*.yml) detects the missing/broken
-   wrapper and transparently provisions Gradle itself instead — which is
-   exactly what's been happening in CI. gradle-wrapper.properties is kept
-   in sync with whatever version that resolves to (currently 9.7) so
-   local `./gradlew` runs (once you've done step 1) match CI.
+This keeps local and CI builds on exactly the same Gradle version
+without depending on workflow-level provisioning. If you prefer the
+standard wrapper, run `gradle wrapper --gradle-version 8.14.9` once and
+commit the generated gradle-wrapper.jar + gradlew.bat; nothing else in
+the build depends on the shell launcher.

@@ -1,3 +1,4 @@
+from pydantic import field_validator
 from pydantic_settings import BaseSettings
 
 
@@ -8,8 +9,25 @@ class Settings(BaseSettings):
     this service only ever stores and serves opaque ciphertext blobs that
     were already encrypted on the user's device.
     """
-    jwt_secret: str = "changeme-generate-a-real-secret"
+    # Required, with no default: a known fallback secret would let anyone
+    # forge auth tokens if JWT_SECRET were forgotten in deployment. Fail
+    # fast at startup instead. Generate one with: openssl rand -hex 32
+    jwt_secret: str
     jwt_algorithm: str = "HS256"
+
+    @field_validator("jwt_secret")
+    @classmethod
+    def _reject_placeholder_secret(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError(
+                "JWT_SECRET is empty; generate a real secret with: openssl rand -hex 32"
+            )
+        if value.strip().lower().startswith(("changeme", "change-me", "change_me")):
+            raise ValueError(
+                "JWT_SECRET is still set to a placeholder value; "
+                "generate a real secret with: openssl rand -hex 32"
+            )
+        return value
     access_token_expire_minutes: int = 10080  # 7 days
 
     database_url: str = "sqlite:///./cairn_backend.db"

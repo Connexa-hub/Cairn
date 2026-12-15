@@ -123,6 +123,23 @@ interface CallLogDao {
 
     @Query("SELECT DISTINCT strftime('%Y', timestampEpoch / 1000, 'unixepoch') FROM call_logs ORDER BY 1 DESC")
     suspend fun availableYears(): List<String>
+
+    @Query("SELECT MAX(timestampEpoch) FROM call_logs")
+    suspend fun maxTimestamp(): Long?
+
+    /**
+     * After a contacts import, link previously-unmatched calls to contacts by
+     * exact normalized number. Suffix matching is handled at archive time.
+     */
+    @Query("""
+        UPDATE call_logs SET contactId = (
+            SELECT p.contactId FROM phone_numbers p
+            WHERE p.normalizedNumber = call_logs.normalizedNumber LIMIT 1
+        )
+        WHERE contactId IS NULL
+          AND normalizedNumber IN (SELECT normalizedNumber FROM phone_numbers)
+    """)
+    suspend fun relinkUnmatchedCalls(): Int
 }
 
 data class ContactCallCount(val contactId: Long, val cnt: Int)

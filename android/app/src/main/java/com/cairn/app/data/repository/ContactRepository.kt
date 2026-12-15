@@ -26,31 +26,30 @@ class ContactRepository @Inject constructor(
     fun addressesFor(contactId: Long): Flow<List<AddressEntity>> = dao.observeAddressesForContact(contactId)
     fun notesFor(contactId: Long): Flow<List<NoteEntity>> = dao.observeNotes("contact", contactId)
     fun tags(): Flow<List<TagEntity>> = dao.observeTags()
+    fun tagsFor(contactId: Long): Flow<List<TagEntity>> = dao.observeTagsForContact(contactId)
+    fun allContacts(): Flow<List<ContactEntity>> = dao.observeAllList()
+    fun contactsForTag(tagId: Long): Flow<List<ContactEntity>> = dao.observeContactsForTag(tagId)
 
-    suspend fun toggleFavorite(id: Long, favorite: Boolean) = dao.setFavorite(id, favorite)
+    suspend fun toggleFavorite(id: Long, favorite: Boolean) = dao.setFavorite(id, favorite, System.currentTimeMillis())
 
     suspend fun addNote(contactId: Long, body: String) =
         dao.addNote(NoteEntity(ownerType = "contact", ownerId = contactId, body = body))
 
-    suspend fun createTag(name: String, colorHex: String) = dao.addTag(TagEntity(name = name, colorHex = colorHex))
+    suspend fun createTag(name: String, colorHex: String): Long = dao.addTag(TagEntity(name = name.trim(), colorHex = colorHex))
+    suspend fun deleteTag(tagId: Long) = dao.deleteTag(tagId)
     suspend fun applyTag(contactId: Long, tagId: Long) = dao.tagContact(ContactTagCrossRef(contactId, tagId))
     suspend fun removeTag(contactId: Long, tagId: Long) = dao.untagContact(ContactTagCrossRef(contactId, tagId))
 
-    suspend fun findByNumber(normalizedNumber: String): ContactEntity? =
-        dao.findByNormalizedNumber(normalizedNumber)
+    suspend fun findByNumber(normalizedNumber: String): ContactEntity? {
+        dao.findByNormalizedNumber(normalizedNumber)?.let { return it }
+        // Fall back to suffix matching (last 9 digits) so country-code
+        // differences between the call log and the address book still link.
+        if (normalizedNumber.length >= 9) {
+            return dao.findByNumberSuffix(normalizedNumber.takeLast(9))
+        }
+        return null
+    }
 
     suspend fun searchByName(query: String): List<ContactEntity> = dao.searchByName(query)
 
-    /** Bulk import from android.provider.ContactsContract — see ContactsImporter for the cursor-reading side. */
-    suspend fun importBatch(
-        contacts: List<ContactEntity>,
-        numbers: List<PhoneNumberEntity>,
-        emails: List<EmailEntity>,
-        addresses: List<AddressEntity>
-    ) {
-        dao.upsertAll(contacts)
-        if (numbers.isNotEmpty()) dao.upsertPhoneNumbers(numbers)
-        if (emails.isNotEmpty()) dao.upsertEmails(emails)
-        if (addresses.isNotEmpty()) dao.upsertAddresses(addresses)
-    }
 }

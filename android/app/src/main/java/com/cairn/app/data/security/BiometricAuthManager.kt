@@ -1,5 +1,6 @@
 package com.cairn.app.data.security
 
+import android.os.Build
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.fragment.app.FragmentActivity
@@ -23,10 +24,18 @@ class BiometricAuthManager(private val activity: FragmentActivity, private val e
 
     fun canAuthenticate(): Boolean {
         val manager = BiometricManager.from(activity)
-        val result = manager.canAuthenticate(
-            BiometricManager.Authenticators.BIOMETRIC_STRONG or
-                BiometricManager.Authenticators.DEVICE_CREDENTIAL
-        )
+        // BIOMETRIC_STRONG | DEVICE_CREDENTIAL is unsupported on API 28-29;
+        // there the legacy check (biometric weak or device credential via
+        // setDeviceCredentialAllowed) is the compatible path.
+        val result = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            manager.canAuthenticate(
+                BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                    BiometricManager.Authenticators.DEVICE_CREDENTIAL
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            manager.canAuthenticate()
+        }
         return result == BiometricManager.BIOMETRIC_SUCCESS
     }
 
@@ -51,14 +60,19 @@ class BiometricAuthManager(private val activity: FragmentActivity, private val e
             }
         )
 
-        val info = BiometricPrompt.PromptInfo.Builder()
+        val builder = BiometricPrompt.PromptInfo.Builder()
             .setTitle("Unlock Cairn")
             .setSubtitle("Your archive is encrypted on this device")
-            .setAllowedAuthenticators(
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            builder.setAllowedAuthenticators(
                 BiometricManager.Authenticators.BIOMETRIC_STRONG or
                     BiometricManager.Authenticators.DEVICE_CREDENTIAL
             )
-            .build()
+        } else {
+            @Suppress("DEPRECATION")
+            builder.setDeviceCredentialAllowed(true)
+        }
+        val info = builder.build()
 
         prompt.authenticate(info)
         awaitClose { }

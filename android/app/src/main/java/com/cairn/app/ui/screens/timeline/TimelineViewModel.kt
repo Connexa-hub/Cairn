@@ -7,6 +7,8 @@ import androidx.paging.cachedIn
 import com.cairn.app.data.local.entity.CallLogEntity
 import com.cairn.app.data.repository.CallLogRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -20,6 +22,7 @@ data class TimelineUiState(
     val granularity: TimelineGranularity = TimelineGranularity.ALL
 )
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class TimelineViewModel @Inject constructor(
     private val callLogRepository: CallLogRepository
@@ -39,8 +42,14 @@ class TimelineViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            val years = callLogRepository.availableYears()
-            _uiState.update { it.copy(availableYears = years) }
+            try {
+                val years = callLogRepository.availableYears()
+                _uiState.update { it.copy(availableYears = years) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update { it.copy(availableYears = emptyList()) }
+            }
         }
     }
 

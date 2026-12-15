@@ -7,6 +7,10 @@ import androidx.paging.cachedIn
 import com.cairn.app.data.repository.CallLogRepository
 import com.cairn.app.data.repository.ContactRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -24,13 +28,63 @@ class ContactDetailViewModel @Inject constructor(
     val emails = contactRepository.emailsFor(contactId)
     val addresses = contactRepository.addressesFor(contactId)
     val notes = contactRepository.notesFor(contactId)
+    val tags = contactRepository.tagsFor(contactId)
+    val allTags = contactRepository.tags()
     val calls = callLogRepository.forContact(contactId).cachedIn(viewModelScope)
+
+    private val _status = MutableStateFlow<String?>(null)
+    val status: StateFlow<String?> = _status.asStateFlow()
 
     fun toggleFavorite(current: Boolean) = viewModelScope.launch {
         contactRepository.toggleFavorite(contactId, !current)
     }
 
     fun addNote(body: String) = viewModelScope.launch {
-        if (body.isNotBlank()) contactRepository.addNote(contactId, body)
+        if (body.isNotBlank()) contactRepository.addNote(contactId, body.trim())
+    }
+
+    fun applyTag(tagId: Long) = viewModelScope.launch {
+        try {
+            contactRepository.applyTag(contactId, tagId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _status.value = "Couldn't add tag: ${e.message ?: "unknown error"}"
+        }
+    }
+
+    fun removeTag(tagId: Long) = viewModelScope.launch {
+        try {
+            contactRepository.removeTag(contactId, tagId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _status.value = "Couldn't remove tag: ${e.message ?: "unknown error"}"
+        }
+    }
+
+    /** Creates a tag and immediately applies it to this contact. */
+    fun createTag(name: String, colorHex: String = "#FF7A33") {
+        val trimmed = name.trim()
+        if (trimmed.isBlank()) return
+        viewModelScope.launch {
+            try {
+                val id = contactRepository.createTag(trimmed, colorHex)
+                if (id == -1L) {
+                    _status.value = "A tag named \"$trimmed\" already exists."
+                } else {
+                    contactRepository.applyTag(contactId, id)
+                    _status.value = null
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _status.value = "Couldn't create tag: ${e.message ?: "unknown error"}"
+            }
+        }
+    }
+
+    fun clearStatus() {
+        _status.value = null
     }
 }

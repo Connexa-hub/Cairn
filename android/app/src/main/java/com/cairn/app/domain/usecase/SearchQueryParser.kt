@@ -26,7 +26,10 @@ data class ParsedSearch(
     val minDurationSeconds: Int? = null,
     val maxDurationSeconds: Int? = null,
     val endsWithDigits: String? = null,
-    val startsWithDigits: String? = null
+    val startsWithDigits: String? = null,
+    /** Inclusive epoch-milli range for relative phrases ("today", "this week"). */
+    val rangeStartEpoch: Long? = null,
+    val rangeEndEpoch: Long? = null
 )
 
 object SearchQueryParser {
@@ -43,7 +46,7 @@ object SearchQueryParser {
 
     private val monthNames = Month.entries.associateBy { it.name.lowercase(Locale.US) }
 
-    fun parse(input: String, nowYear: Int): ParsedSearch {
+    fun parse(input: String, nowYear: Int, today: java.time.LocalDate = java.time.LocalDate.now()): ParsedSearch {
         var text = " ${input.trim().lowercase(Locale.US)} "
         var callType: CallType? = null
         var year: Int? = null
@@ -51,6 +54,8 @@ object SearchQueryParser {
         var minDuration: Int? = null
         var endsWith: String? = null
         var startsWith: String? = null
+        var rangeStart: Long? = null
+        var rangeEnd: Long? = null
 
         for ((word, type) in callTypeWords) {
             if (text.contains(" $word ") || text.contains("$word ")) {
@@ -65,9 +70,11 @@ object SearchQueryParser {
         }
 
         for ((name, m) in monthNames) {
-            if (text.contains(name)) {
+            // Whole-token match only: "Amy" must not parse as May.
+            val token = Regex("\\b" + name + "\\b")
+            if (token.containsMatchIn(text)) {
                 month = m
-                text = text.replace(name, " ")
+                text = token.replace(text, " ")
                 break
             }
         }
@@ -93,14 +100,36 @@ object SearchQueryParser {
             }
         }
 
-        val remaining = text.replace(Regex("\\s+"), " ").trim().ifBlank { null }
-        val ym = if (year != null && month != null) YearMonth.of(year, month) else null
+        // Relative ranges: "today", "yesterday", "this week", "last week", "this month"
+        val zone = ZoneId.systemDefault()
+        fun dayRange(start: java.time.LocalDate, endExclusive: java.time.LocalDate) {
+            rangeStart = start.atStartOfDay(zone).toInstant().toEpochMilli()
+            rangeEnd = endExclusive.atStartOfDay(zone).toInstant().toEpochMilli()
+        }
+        when {
+            text.contains(" this week ") -> { dayRange(today.minusDays(6), today.plusDays(1)); text = text.replace("this week", " ") }
+            text.contains(" last week ") -> { dayRange(today.minusDays(13), today.minusDays(6)); text = text.replace("last week", " ") }
+            text.contains(" this month ") -> { dayRange(today.withDayOfMonth(1), today.plusDays(1)); text = text.replace("this month", " ") }
+            text.contains(" yesterday ") -> { dayRange(today.minusDays(1), today); text = text.replace("yesterday", " ") }
+            text.contains(" today ") -> { dayRange(today, today.plusDays(1)); text = text.replace("today", " ") }
+        }
+
+        // Drop filler words so "missed calls in March" doesn't FTS-match "calls in"
+        val stopwords = setOf("call", "calls", "in", "the", "from", "to", "with", "me", "my", "all", "show", "find")
+        val remaining = text.replace(Regex("\\s+"), " ").trim()
+            .split(" ").filter { it.isNotBlank() && it !in stopwords }
+            .joinToString(" ").ifBlank { null }
+        // Month without a year means the most recent occurrence of that month.
+        val effectiveYear = year ?: month?.let { if (it.value > today.monthValue) today.year - 1 else today.year }
+        val ym = if (effectiveYear != null && month != null) YearMonth.of(effectiveYear, month) else null
 
         return ParsedSearch(
             freeText = remaining,
             callType = callType,
             yearMonth = ym,
             year = if (ym == null) year else null,
+            rangeStartEpoch = rangeStart,
+            rangeEndEpoch = rangeEnd,
             minDurationSeconds = minDuration,
             endsWithDigits = endsWith,
             startsWithDigits = startsWith
@@ -128,6 +157,10 @@ object SearchQueryParser {
             clauses += "timestampEpoch >= ? AND timestampEpoch < ?"
             args += start; args += end
         }
+        if (parsed.rangeStartEpoch != null && parsed.rangeEndEpoch != null) {
+            clauses += "timestampEpoch >= ? AND timestampEpoch < ?"
+            args += parsed.rangeStartEpoch; args += parsed.rangeEndEpoch
+        }
         parsed.minDurationSeconds?.let {
             clauses += "durationSeconds >= ?"
             args += it
@@ -146,10 +179,15 @@ object SearchQueryParser {
         } else {
             // Prefix-match every token against the FTS mirror for the free-text remainder
             val ftsTokens = parsed.freeText.split(" ")
+                .map { escapeFtsToken(it) }
                 .filter { it.isNotBlank() }
-                .joinToString(" ") { escapeFtsToken(it) + "*" }
-            clauses += "id IN (SELECT rowid FROM call_logs_fts WHERE call_logs_fts MATCH ?)"
-            args += ftsTokens
+                .joinToString(" ") { "$it*" }
+            if (ftsTokens.isNotBlank()) {
+                clauses += "id IN (SELECT rowid FROM call_logs_fts WHERE call_logs_fts MATCH ?)"
+                args += ftsTokens
+            } else {
+                clauses += "1 = 0"
+            }
             "SELECT * FROM call_logs"
         }
 

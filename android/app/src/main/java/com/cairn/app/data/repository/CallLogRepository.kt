@@ -58,17 +58,41 @@ class CallLogRepository @Inject constructor(
         val parsed = SearchQueryParser.parse(rawQuery, nowYear)
         val hasStructuredFilters = parsed.callType != null || parsed.yearMonth != null ||
             parsed.year != null || parsed.minDurationSeconds != null ||
-            parsed.endsWithDigits != null || parsed.startsWithDigits != null
+            parsed.endsWithDigits != null || parsed.startsWithDigits != null ||
+            parsed.rangeStartEpoch != null
 
         return if (hasStructuredFilters) {
             val sql = SearchQueryParser.buildRawQuery(parsed)
             pager { dao.pagingFiltered(sql) }
         } else {
             val ftsTokens = rawQuery.trim().split(Regex("\\s+"))
+                .map { it.replace(Regex("[^a-zA-Z0-9]"), "") }
                 .filter { it.isNotBlank() }
-                .joinToString(" ") { it.replace(Regex("[^a-zA-Z0-9]"), "") + "*" }
-            pager { dao.pagingSearch(ftsTokens.ifBlank { "*" }) }
+                .joinToString(" ") { "$it*" }
+            if (ftsTokens.isBlank()) {
+                // Punctuation-only query: no FTS tokens; return no rows
+                // rather than an invalid MATCH '*' query.
+                pager { dao.pagingFiltered(androidx.sqlite.db.SimpleSQLiteQuery("SELECT * FROM call_logs WHERE 1 = 0")) }
+            } else {
+                pager { dao.pagingSearch(ftsTokens) }
+            }
         }
+    }
+
+    /** Archive Explorer: filter by call type and/or calendar year (null = any). */
+    fun archiveFiltered(type: CallType?, year: Int?): Flow<PagingData<CallLogEntity>> {
+        val clauses = mutableListOf<String>()
+        val args = mutableListOf<Any?>()
+        if (type != null) { clauses += "callType = ?"; args += type.name }
+        if (year != null) {
+            val zone = ZoneId.systemDefault()
+            clauses += "timestampEpoch >= ? AND timestampEpoch < ?"
+            args += LocalDate.of(year, 1, 1).atStartOfDay(zone).toInstant().toEpochMilli()
+            args += LocalDate.of(year + 1, 1, 1).atStartOfDay(zone).toInstant().toEpochMilli()
+        }
+        val where = if (clauses.isEmpty()) "" else " WHERE " + clauses.joinToString(" AND ")
+        val sql = "SELECT * FROM call_logs$where ORDER BY timestampEpoch DESC"
+        return pager { dao.pagingFiltered(androidx.sqlite.db.SimpleSQLiteQuery(sql, args.toTypedArray())) }
     }
 
     suspend fun addOrUpdateNote(callId: Long, note: String?) = dao.setNote(callId, note)
