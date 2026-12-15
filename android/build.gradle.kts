@@ -4,8 +4,8 @@ plugins {
     // 2.0+ and recommends KSP2); KSP 2.1.20 matches Kotlin's own version
     // exactly (KSP's versioning scheme now tracks Kotlin 1:1 as of the
     // 2.1.x line, replacing the old "<kotlin>-<ksp-patch>" suffix format);
-    // AGP 8.9.2 and Gradle 9.7 (see gradle-wrapper.properties) are the
-    // pairing GitHub's runners actually resolve to.
+    // AGP 8.9.2 pairs with Gradle 8.14.9 (see gradle-wrapper.properties;
+    // CI pins the same version via setup-gradle).
     id("com.android.application") version "8.9.2" apply false
     id("org.jetbrains.kotlin.android") version "2.1.20" apply false
     // Compose compiler moved into the Kotlin repo at Kotlin 2.0+ and is now

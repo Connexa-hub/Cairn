@@ -1,14 +1,21 @@
 package com.cairn.app.data.backup
 
 import android.content.Context
+import com.cairn.app.data.local.db.CairnDatabase
+import com.cairn.app.data.preferences.PreferencesRepository
 import com.cairn.app.data.security.BackupCrypto
+import com.cairn.app.data.security.DbKeyManager
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
+import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import retrofit2.Retrofit
+import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -16,65 +23,150 @@ import javax.inject.Singleton
 /**
  * Orchestrates the whole backup lifecycle. The API layer only ever sees
  * bytes that already went through [BackupCrypto.encrypt] — this class is
- * the single choke point where plaintext DB files exist only transiently
+ * the single choke point where a plaintext DB export exists transiently
  * on local disk, never on the wire.
+ *
+ * Backup format: a plaintext SQLite export of the archive (via SQLCipher
+ * sqlcipher_export), encrypted with AES-256-GCM under a key derived from
+ * the user's backup passphrase. Because the inner file is plaintext, a
+ * backup can be restored on a different device: restore decrypts it,
+ * re-keys it with this device's DB passphrase, and swaps it in.
  */
 @Singleton
 class BackupRepository @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val api: BackupApi
+    private val database: CairnDatabase,
+    private val keyManager: DbKeyManager,
+    private val preferences: PreferencesRepository,
+    private val okHttpClient: OkHttpClient,
+    private val json: Json
 ) {
     private val backupDir get() = File(context.filesDir, "backups").apply { mkdirs() }
 
-    /** Step 1: snapshot the (already-encrypted-at-rest) DB file to a plain export file for compression/re-encryption. */
-    fun exportDatabaseFile(dbFile: File): File {
-        val target = File(backupDir, "export_${System.currentTimeMillis()}.db")
-        dbFile.copyTo(target, overwrite = true)
-        return target
+    /** Build an API client for the user-configured backend URL. */
+    private suspend fun api(): BackupApi {
+        val baseUrl = preferences.current().backendBaseUrl.trim()
+        require(baseUrl.startsWith("https://")) { "Backend URL must start with https://" }
+        val normalized = if (baseUrl.endsWith("/")) baseUrl else "$baseUrl/"
+        return Retrofit.Builder()
+            .baseUrl(normalized)
+            .client(okHttpClient)
+            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+            .build()
+            .create(BackupApi::class.java)
     }
 
-    /** Step 2: encrypt the export with the user's backup passphrase (separate from the device unlock secret). */
-    suspend fun createEncryptedBackup(dbFile: File, passphrase: CharArray): File = withContext(Dispatchers.IO) {
-        val plain = exportDatabaseFile(dbFile)
-        val encrypted = BackupCrypto.encrypt(plain.readBytes(), passphrase)
-        val outFile = File(backupDir, "cairn_backup_${System.currentTimeMillis()}.enc")
-        outFile.writeBytes(encrypted.toByteArray())
-        plain.delete() // never leave a plaintext copy on disk longer than necessary
-        outFile
+    // ---- Local backup ----
+
+    suspend fun createEncryptedBackup(passphrase: CharArray): File = withContext(Dispatchers.IO) {
+        val plain = File(backupDir, "export_${System.currentTimeMillis()}.db")
+        try {
+            database.exportPlaintextBlocking(plain.absolutePath)
+            val encrypted = BackupCrypto.encrypt(plain.readBytes(), passphrase)
+            val outFile = File(backupDir, "cairn_backup_${System.currentTimeMillis()}.enc")
+            outFile.writeBytes(encrypted.toByteArray())
+            outFile
+        } finally {
+            plain.delete() // never leave a plaintext copy on disk longer than necessary
+            passphrase.fill('\u0000')
+        }
     }
 
-    /** Step 3 (optional): upload the encrypted blob to the user's own backend, if cloud backup is enabled. */
-    suspend fun uploadBackup(encryptedFile: File, bearer: String, deviceName: String): BackupMeta =
+    fun listLocalBackups(): List<File> =
+        backupDir.listFiles { f -> f.extension == "enc" }?.sortedByDescending { it.lastModified() }.orEmpty()
+
+    fun deleteLocalBackup(file: File): Boolean = file.delete()
+
+    /**
+     * Restore an encrypted backup: decrypt, validate, re-key with this
+     * device's DB passphrase, and swap in as the live database. The caller
+     * must restart the process afterwards so Hilt/Room reopen the new file.
+     * A safety copy of the pre-restore DB is kept in backups/pre_restore.db.enc
+     * (still encrypted with the device key) until the next successful backup.
+     */
+    suspend fun restoreEncryptedBackup(encryptedFile: File, passphrase: CharArray): Unit =
+        withContext(Dispatchers.IO) {
+            val plainBytes = try {
+                val encrypted = BackupCrypto.EncryptedBackup.fromByteArray(encryptedFile.readBytes())
+                BackupCrypto.decrypt(encrypted, passphrase)
+            } finally {
+                passphrase.fill('\u0000')
+            }
+            val header = "SQLite format 3\u0000".toByteArray(Charsets.US_ASCII)
+            require(plainBytes.size > header.size && plainBytes.copyOf(header.size).contentEquals(header)) {
+                "Decrypted backup is not a valid Cairn database"
+            }
+
+            val dbFile = context.getDatabasePath(CairnDatabase.DB_NAME)
+            val staged = File(backupDir, "restore_staged.db")
+            staged.writeBytes(plainBytes)
+
+            // Re-key the plaintext export with this device's passphrase so the
+            // normal Room/SQLCipher open path works after the swap.
+            System.loadLibrary("sqlcipher")
+            val devicePassphrase = keyManager.getOrCreatePassphraseString()
+            val raw = net.zetetic.database.sqlcipher.SQLiteDatabase.openDatabase(
+                staged.absolutePath, "", null,
+                net.zetetic.database.sqlcipher.SQLiteDatabase.OPEN_READWRITE, null
+            )
+            try {
+                raw.execSQL("PRAGMA rekey = '${devicePassphrase.replace("'", "''")}'")
+            } finally {
+                raw.close()
+            }
+
+            CairnDatabase.closeInstance()
+            // Safety copy of the current (device-encrypted) DB, then swap.
+            if (dbFile.exists()) {
+                dbFile.copyTo(File(backupDir, "pre_restore.db.enc"), overwrite = true)
+            }
+            File(dbFile.path + "-wal").delete()
+            File(dbFile.path + "-shm").delete()
+            staged.copyTo(dbFile, overwrite = true)
+            staged.delete()
+        }
+
+    // ---- Cloud backup (optional, user's own backend) ----
+
+    suspend fun register(email: String, password: String): String = withContext(Dispatchers.IO) {
+        // Backend register returns the user (201); log in to obtain a token.
+        api().register(AuthRequest(email.trim(), password))
+        val auth = api().login(AuthRequest(email.trim(), password))
+        preferences.setAuth(auth.accessToken, email.trim())
+        email.trim()
+    }
+
+    suspend fun login(email: String, password: String): String = withContext(Dispatchers.IO) {
+        val auth = api().login(AuthRequest(email.trim(), password))
+        preferences.setAuth(auth.accessToken, email.trim())
+        email.trim()
+    }
+
+    suspend fun signOut() = preferences.setAuth(null, null)
+
+    private suspend fun requireToken(): String =
+        preferences.current().authToken ?: throw IllegalStateException("Sign in to your backend first")
+
+    suspend fun uploadBackup(encryptedFile: File, deviceName: String): BackupMeta =
         withContext(Dispatchers.IO) {
             val part = MultipartBody.Part.createFormData(
                 "file", encryptedFile.name,
                 encryptedFile.asRequestBody("application/octet-stream".toMediaType())
             )
             val deviceBody = deviceName.toRequestBody("text/plain".toMediaType())
-            api.upload("Bearer $bearer", part, deviceBody)
+            api().upload("Bearer ${requireToken()}", part, deviceBody)
         }
 
-    suspend fun listRemoteBackups(bearer: String): List<BackupMeta> =
-        withContext(Dispatchers.IO) { api.list("Bearer $bearer") }
+    suspend fun listRemoteBackups(): List<BackupMeta> =
+        withContext(Dispatchers.IO) { api().list("Bearer ${requireToken()}") }
 
-    suspend fun downloadBackup(bearer: String, id: String): File = withContext(Dispatchers.IO) {
-        val body = api.download("Bearer $bearer", id)
-        val out = File(backupDir, "restore_$id.enc")
+    suspend fun downloadBackup(id: String): File = withContext(Dispatchers.IO) {
+        val body = api().download("Bearer ${requireToken()}", id)
+        val out = File(backupDir, "cairn_backup_remote_$id.enc")
         body.byteStream().use { input -> out.outputStream().use { input.copyTo(it) } }
         out
     }
 
-    suspend fun deleteRemoteBackup(bearer: String, id: String) =
-        withContext(Dispatchers.IO) { api.delete("Bearer $bearer", id) }
-
-    /** Restore: decrypt with the passphrase and hand the plaintext DB bytes back for a transactional swap-in. */
-    suspend fun decryptBackup(encryptedFile: File, passphrase: CharArray): ByteArray =
-        withContext(Dispatchers.IO) {
-            val encrypted = com.cairn.app.data.security.BackupCrypto.EncryptedBackup.fromByteArray(
-                encryptedFile.readBytes()
-            )
-            BackupCrypto.decrypt(encrypted, passphrase)
-        }
-
-    fun listLocalBackups(): List<File> = backupDir.listFiles { f -> f.extension == "enc" }?.toList().orEmpty()
+    suspend fun deleteRemoteBackup(id: String) =
+        withContext(Dispatchers.IO) { api().delete("Bearer ${requireToken()}", id) }
 }

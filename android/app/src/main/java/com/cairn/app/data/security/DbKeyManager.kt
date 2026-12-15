@@ -3,8 +3,6 @@ package com.cairn.app.data.security
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
-import androidx.security.crypto.EncryptedFile
-import androidx.security.crypto.MasterKey
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.security.KeyStore
@@ -19,12 +17,14 @@ import javax.inject.Singleton
 /**
  * Owns the SQLCipher database passphrase.
  *
- * The passphrase itself is a random 256-bit value generated once on first
- * launch. It is never derived from anything guessable and never leaves the
- * device. It's stored wrapped by an Android Keystore key
- * (hardware-backed on supported devices) so that reading it back requires
- * the device to be unlocked; biometric/PIN gating happens one layer up in
- * [BiometricAuthManager] before this class is ever asked for the key.
+ * The passphrase is 32 random bytes, hex-encoded to a 64-char ASCII string.
+ * Hex (rather than raw bytes) is deliberate: the same string can be used in
+ * `PRAGMA rekey` during backup restore, and it avoids any ambiguity about
+ * zero bytes / encoding in SQLCipher's passphrase handling. It is stored
+ * wrapped by an Android Keystore key (hardware-backed on supported devices).
+ * The UI-layer biometric/device-credential gate (see BiometricAuthManager)
+ * controls when the app opens; the wrapping key itself does not require
+ * per-use authentication, so background archival workers can still write.
  */
 @Singleton
 class DbKeyManager @Inject constructor(@ApplicationContext private val context: Context) {
@@ -44,21 +44,25 @@ class DbKeyManager @Inject constructor(@ApplicationContext private val context: 
             )
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                 .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setUserAuthenticationRequired(false) // gating handled explicitly via BiometricPrompt at the UI layer
+                .setUserAuthenticationRequired(false) // UI gate handles unlock; workers need background access
                 .build()
         )
         return keyGen.generateKey()
     }
 
-    /** Returns the raw DB passphrase, generating and persisting one (encrypted) on first run. */
-    fun getOrCreatePassphrase(): ByteArray {
+    /** Passphrase bytes for SupportOpenHelperFactory (ASCII hex). */
+    fun getOrCreatePassphrase(): ByteArray = getOrCreatePassphraseString().toByteArray(Charsets.US_ASCII)
+
+    /** Passphrase as a string, for PRAGMA rekey during restore. Never log this. */
+    fun getOrCreatePassphraseString(): String {
         val file = File(context.filesDir, passphraseFileName)
         if (!file.exists()) {
             val random = ByteArray(32).also { SecureRandom().nextBytes(it) }
-            writeWrapped(file, random)
-            return random
+            val hex = random.joinToString("") { "%02x".format(it) }
+            writeWrapped(file, hex.toByteArray(Charsets.US_ASCII))
+            return hex
         }
-        return readWrapped(file)
+        return String(readWrapped(file), Charsets.US_ASCII)
     }
 
     private fun writeWrapped(file: File, plaintext: ByteArray) {
@@ -67,28 +71,20 @@ class DbKeyManager @Inject constructor(@ApplicationContext private val context: 
         cipher.init(Cipher.ENCRYPT_MODE, key)
         val iv = cipher.iv
         val ciphertext = cipher.doFinal(plaintext)
-        file.writeBytes(iv + ciphertext)
+        // Write-then-rename so a crash mid-write can't leave a truncated key file.
+        val tmp = File(file.parentFile, "$passphraseFileName.tmp")
+        tmp.writeBytes(iv + ciphertext)
+        tmp.renameTo(file)
     }
 
     private fun readWrapped(file: File): ByteArray {
         val key = getOrCreateWrappingKey()
         val bytes = file.readBytes()
+        require(bytes.size > 12) { "Stored database key is corrupted" }
         val iv = bytes.copyOfRange(0, 12)
         val ciphertext = bytes.copyOfRange(12, bytes.size)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
         return cipher.doFinal(ciphertext)
     }
-
-    /** MasterKey helper for any ancillary EncryptedFile use (e.g. staging a decrypted restore before import). */
-    fun masterKey(): MasterKey =
-        MasterKey.Builder(context)
-            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-            .build()
-
-    fun encryptedFile(target: File): EncryptedFile =
-        EncryptedFile.Builder(
-            context, target, masterKey(),
-            EncryptedFile.FileEncryptionScheme.AES256_GCM_HKDF_4KB
-        ).build()
 }

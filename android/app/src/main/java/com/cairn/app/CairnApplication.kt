@@ -3,6 +3,7 @@ package com.cairn.app
 import android.app.Application
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
+import com.cairn.app.worker.ArchiveSync
 import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
 
@@ -18,7 +19,9 @@ class CairnApplication : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
-        // Deliberately empty beyond DI/WorkManager wiring:
-        // no crash reporting SDK, no analytics SDK, no ad SDK is ever initialized here.
+        // No crash reporting SDK, no analytics SDK, no ad SDK is ever
+        // initialized here. The only background work is the archival
+        // safety net (6-hourly reconcile; no-ops without permissions).
+        ArchiveSync.enqueuePeriodic(this)
     }
 }

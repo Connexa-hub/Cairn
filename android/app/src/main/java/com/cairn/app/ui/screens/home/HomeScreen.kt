@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.paging.LoadState
 import androidx.paging.compose.collectAsLazyPagingItems
 import com.cairn.app.ui.components.CallRow
 import com.cairn.app.ui.components.DotMatrix
@@ -38,6 +39,9 @@ fun HomeScreen(
     onOpenDashboard: () -> Unit,
     onOpenFavorites: () -> Unit,
     onOpenBackup: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenTags: () -> Unit,
+    onOpenArchive: () -> Unit,
     onOpenContact: (Long) -> Unit,
     onOpenCall: (Long) -> Unit,
     timelineViewModel: TimelineViewModel = hiltViewModel()
@@ -63,7 +67,19 @@ fun HomeScreen(
                     onOpenBackup = onOpenBackup
                 )
             }
+            item {
+                MoreEntries(
+                    onOpenSettings = onOpenSettings,
+                    onOpenTags = onOpenTags,
+                    onOpenArchive = onOpenArchive
+                )
+            }
             item { SectionLabel("RECENT ACTIVITY", modifier = Modifier.padding(top = 8.dp)) }
+            if (recentCalls.itemCount == 0 &&
+                recentCalls.loadState.refresh is LoadState.NotLoading
+            ) {
+                item { EmptyArchiveState() }
+            }
             items(recentCalls.itemCount) { index ->
                 recentCalls[index]?.let { call ->
                     CallRow(call = call, onClick = { onOpenCall(call.id) })
@@ -175,6 +191,89 @@ private fun QuickAccessRow(
                     )
                 }
             }
+        }
+    }
+}
+
+/**
+ * Second, quieter row of entries below the color-blocked quick-access tiles:
+ * a single hairline-bordered card of list rows, so Settings/Tags/Archive read
+ * as utility destinations rather than competing with the primary tiles.
+ */
+@Composable
+private fun MoreEntries(
+    onOpenSettings: () -> Unit,
+    onOpenTags: () -> Unit,
+    onOpenArchive: () -> Unit
+) {
+    val entries = listOf(
+        Triple("Settings", Icons.Default.Settings, onOpenSettings),
+        Triple("Tags", Icons.Default.Label, onOpenTags),
+        Triple("Archive", Icons.Default.Archive, onOpenArchive)
+    )
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surface,
+        border = androidx.compose.foundation.BorderStroke(1.dp, CairnColors.hairline),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column {
+            entries.forEachIndexed { index, (label, icon, onClick) ->
+                Surface(onClick = onClick, color = Color.Transparent) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            icon,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Text(label, modifier = Modifier.weight(1f))
+                        Icon(
+                            Icons.Default.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                if (index != entries.lastIndex) {
+                    HorizontalDivider(
+                        color = CairnColors.hairline,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyArchiveState() {
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surface,
+        border = androidx.compose.foundation.BorderStroke(1.dp, CairnColors.hairline),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(Modifier.padding(20.dp)) {
+            Text(
+                "No calls archived yet",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "Grant contacts and call-log permissions in Settings, or wait " +
+                    "for the next sync — new calls will appear here as they're " +
+                    "archived.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }

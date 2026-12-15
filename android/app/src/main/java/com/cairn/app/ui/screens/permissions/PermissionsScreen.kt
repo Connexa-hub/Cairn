@@ -1,14 +1,20 @@
 package com.cairn.app.ui.screens.permissions
 
 import android.Manifest
-import android.os.Build
+import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -18,45 +24,53 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.WorkManager
-import com.cairn.app.worker.CallArchiveWorker
+import androidx.core.content.ContextCompat
+import com.cairn.app.worker.ArchiveSync
 
 /**
- * Actually requests READ_CONTACTS, READ_CALL_LOG, READ_PHONE_STATE, and (on
- * Android 13+) POST_NOTIFICATIONS via the system permission dialog — this is
- * the piece that was previously missing entirely, meaning the app never had
- * real access to import contacts/call history even though the rest of the
- * archive pipeline assumed it did.
+ * Requests READ_CONTACTS, READ_CALL_LOG, and READ_PHONE_STATE via the system
+ * permission dialog. Used both in the first-run flow (after onboarding) and
+ * as a re-entry point from Settings.
  *
- * The user can still proceed even if they deny some/all permissions — Cairn
+ * The user can proceed even if they deny some/all permissions — Cairn
  * degrades gracefully (an empty archive, filled in only from what's granted)
- * rather than blocking access to the app.
+ * rather than blocking access to the app. Either way, [ArchiveSync] is kicked
+ * off so whatever access exists is imported right away; the workers handle
+ * missing permissions themselves.
  */
 @Composable
 fun PermissionsScreen(onGranted: () -> Unit) {
     val context = LocalContext.current
-    var requested by remember { mutableStateOf(false) }
+    var finished by remember { mutableStateOf(false) }
 
-    val permissions = buildList {
-        add(Manifest.permission.READ_CONTACTS)
-        add(Manifest.permission.READ_CALL_LOG)
-        add(Manifest.permission.READ_PHONE_STATE)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            add(Manifest.permission.POST_NOTIFICATIONS)
-        }
-    }.toTypedArray()
+    val permissions = arrayOf(
+        Manifest.permission.READ_CONTACTS,
+        Manifest.permission.READ_CALL_LOG,
+        Manifest.permission.READ_PHONE_STATE
+    )
+
+    fun finish() {
+        if (finished) return
+        finished = true
+        ArchiveSync.enqueueSyncNow(context)
+        onGranted()
+    }
 
     val launcher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) {
-        // Kick off the initial archive import with whatever was granted —
-        // CallArchiveWorker itself already handles SecurityException for
-        // anything that wasn't (see worker/CallArchiveWorker.kt), so this
-        // is safe to enqueue unconditionally.
-        WorkManager.getInstance(context)
-            .enqueue(OneTimeWorkRequestBuilder<CallArchiveWorker>().build())
-        onGranted()
+        // Whatever was granted (possibly nothing) — sync with what's available.
+        finish()
+    }
+
+    // Already granted (e.g. re-entering from Settings): don't force the
+    // dialog again, just sync and move on.
+    LaunchedEffect(Unit) {
+        val allGranted = permissions.all {
+            ContextCompat.checkSelfPermission(context, it) ==
+                PackageManager.PERMISSION_GRANTED
+        }
+        if (allGranted) finish()
     }
 
     Scaffold { padding ->
@@ -66,29 +80,29 @@ fun PermissionsScreen(onGranted: () -> Unit) {
             Text("• Contacts — to build your local archive")
             Text("• Call log — to preserve call history permanently")
             Text("• Phone state — to detect new calls as they happen")
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                Text("• Notifications — to let you know when a backup finishes")
-            }
+            Spacer(Modifier.height(16.dp))
+            Text(
+                "Everything stays on this device, encrypted. You can continue " +
+                    "without granting these — Cairn will simply archive what it " +
+                    "can, and you can grant access later from Settings.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
             Spacer(Modifier.height(32.dp))
             Button(
+                onClick = { launcher.launch(permissions) },
+                modifier = Modifier.fillMaxWidth().height(52.dp)
+            ) { Text("Continue") }
+            Spacer(Modifier.height(8.dp))
+            TextButton(
                 onClick = {
-                    requested = true
-                    launcher.launch(permissions)
+                    if (!finished) {
+                        finished = true
+                        onGranted()
+                    }
                 },
                 modifier = Modifier.fillMaxWidth()
-            ) { Text("Continue") }
-        }
-    }
-
-    // Safety net: if this screen is somehow re-entered after permissions were
-    // already granted in a prior session, don't force the dialog again.
-    LaunchedEffect(Unit) {
-        if (!requested && permissions.all {
-                androidx.core.content.ContextCompat.checkSelfPermission(context, it) ==
-                    android.content.pm.PackageManager.PERMISSION_GRANTED
-            }
-        ) {
-            onGranted()
+            ) { Text("Not now") }
         }
     }
 }

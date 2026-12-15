@@ -24,6 +24,7 @@ object BackupCrypto {
     private const val GCM_TAG_BITS = 128
     private const val SALT_BYTES = 16
     private const val NONCE_BYTES = 12
+    private val MAGIC = "CAIRN1".toByteArray(Charsets.US_ASCII)
 
     data class EncryptedBackup(
         val salt: ByteArray,
@@ -31,10 +32,11 @@ object BackupCrypto {
         val iterations: Int,
         val ciphertext: ByteArray
     ) {
-        /** Serialized as: [4B iterations][1B saltLen][salt][1B nonceLen][nonce][ciphertext] */
+        /** Serialized as: [magic "CAIRN1"][4B iterations][1B saltLen][salt][1B nonceLen][nonce][ciphertext] */
         fun toByteArray(): ByteArray {
             val out = java.io.ByteArrayOutputStream()
             java.io.DataOutputStream(out).use { d ->
+                d.write(MAGIC)
                 d.writeInt(iterations)
                 d.writeByte(salt.size); d.write(salt)
                 d.writeByte(nonce.size); d.write(nonce)
@@ -45,11 +47,21 @@ object BackupCrypto {
 
         companion object {
             fun fromByteArray(bytes: ByteArray): EncryptedBackup {
+                require(bytes.size > MAGIC.size + 16) { "Not a Cairn backup file" }
                 val din = java.io.DataInputStream(bytes.inputStream())
+                val magic = ByteArray(MAGIC.size).also { din.readFully(it) }
+                require(magic.contentEquals(MAGIC)) { "Not a Cairn backup file" }
                 val iterations = din.readInt()
-                val saltLen = din.readByte().toInt(); val salt = ByteArray(saltLen).also { din.readFully(it) }
-                val nonceLen = din.readByte().toInt(); val nonce = ByteArray(nonceLen).also { din.readFully(it) }
+                // Bound the work a corrupt/hostile file can make us do.
+                require(iterations in 100_000..2_000_000) { "Unsupported backup parameters" }
+                val saltLen = din.readByte().toInt()
+                require(saltLen in 8..64) { "Corrupt backup header" }
+                val salt = ByteArray(saltLen).also { din.readFully(it) }
+                val nonceLen = din.readByte().toInt()
+                require(nonceLen in 8..32) { "Corrupt backup header" }
+                val nonce = ByteArray(nonceLen).also { din.readFully(it) }
                 val ciphertext = din.readBytes()
+                require(ciphertext.isNotEmpty()) { "Empty backup" }
                 return EncryptedBackup(salt, nonce, iterations, ciphertext)
             }
         }
@@ -58,8 +70,12 @@ object BackupCrypto {
     private fun deriveKey(passphrase: CharArray, salt: ByteArray, iterations: Int): SecretKeySpec {
         val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
         val spec = PBEKeySpec(passphrase, salt, iterations, KEY_LENGTH_BITS)
-        val keyBytes = factory.generateSecret(spec).encoded
-        return SecretKeySpec(keyBytes, "AES")
+        try {
+            val keyBytes = factory.generateSecret(spec).encoded
+            return SecretKeySpec(keyBytes, "AES")
+        } finally {
+            spec.clearPassword()
+        }
     }
 
     fun encrypt(plaintext: ByteArray, passphrase: CharArray): EncryptedBackup {
