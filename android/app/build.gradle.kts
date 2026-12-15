@@ -9,8 +9,8 @@ plugins {
 
 android {
     namespace = "com.cairn.app"
-    // 36 is AGP 8.9.2's max recommended compileSdk (37+ requires AGP 9.1+,
-    // which we're deliberately not adopting yet — see Hilt version note below).
+    // compileSdk 36 with AGP 8.13.2; AGP 9 deliberately not adopted yet
+    // (see Hilt version note in the root build file).
     compileSdk = 36
 
     defaultConfig {
@@ -71,12 +71,10 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    // Deprecated (warns about Gradle 10 incompatibility) but proven working
-    // across every CI run so far — not touching it while there's an active
-    // build failure to fix. Worth migrating to the compilerOptions DSL in
-    // its own isolated change later, once verifiable against a real build.
-    kotlinOptions {
-        jvmTarget = "17"
+    kotlin {
+        compilerOptions {
+            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        }
     }
     packaging {
         resources.excludes.add("META-INF/*")
@@ -189,7 +187,7 @@ dependencies {
 configurations.all {
     resolutionStrategy {
         force(
-            "org.jetbrains.kotlinx:kotlinx-serialization-core:1.10.0",
+            "org.jetbrains.kotlinx:kotlinx-serialization-core:1.11.0",
             "org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0"
         )
     }

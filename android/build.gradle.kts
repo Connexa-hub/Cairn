@@ -1,25 +1,20 @@
 plugins {
     // Version set chosen as a mutually-compatible whole, not independently:
-    // Kotlin 2.1.20 is what Room 2.8.4 requires (Room 2.7+ targets Kotlin
-    // 2.0+ and recommends KSP2); KSP 2.1.20 matches Kotlin's own version
-    // exactly (KSP's versioning scheme now tracks Kotlin 1:1 as of the
-    // 2.1.x line, replacing the old "<kotlin>-<ksp-patch>" suffix format);
-    // AGP 8.9.2 pairs with Gradle 8.14.9 (see gradle-wrapper.properties;
-    // CI pins the same version via setup-gradle).
-    id("com.android.application") version "8.9.2" apply false
-    id("org.jetbrains.kotlin.android") version "2.1.20" apply false
-    // Compose compiler moved into the Kotlin repo at Kotlin 2.0+ and is now
-    // configured via this dedicated plugin instead of the old
-    // composeOptions { kotlinCompilerExtensionVersion } mechanism.
-    id("org.jetbrains.kotlin.plugin.compose") version "2.1.20" apply false
-    // Hilt is pinned to 2.57.2 rather than the latest — 2.59.x introduced a
-    // hard "requires AGP 9.0.0+" gate in the Gradle plugin (confirmed via
-    // dagger/dagger#5099, #5083: even Hilt's own AGP 9 support was broken
-    // across 2.58/2.59). AGP 9 is itself a large, still-stabilizing breaking
-    // migration (built-in Kotlin, new variant APIs) — not worth adopting
-    // just to satisfy Hilt's gate. 2.57.2 predates that requirement and
-    // works cleanly with AGP 8.x.
+    // the 2026 dependency set (Compose BOM 2026.06.01, kotlinx-serialization
+    // 1.11, Room 2.8.4) is compiled with Kotlin 2.3 metadata, which a
+    // Kotlin 2.1 compiler cannot read ("binary version of its metadata is
+    // 2.3.0, expected version is 2.1.0" — verified by a real local build).
+    // So Kotlin is 2.3.20, KSP is the matching 2.3.x line, and AGP is
+    // 8.13.2 (latest 8.x; AGP 9 is a large breaking migration and Hilt
+    // 2.57.2 predates its AGP-9 gate). Gradle 8.14.9 (see
+    // gradle-wrapper.properties; CI pins the same version).
+    id("com.android.application") version "8.13.2" apply false
+    id("org.jetbrains.kotlin.android") version "2.3.20" apply false
+    // Compose compiler lives in the Kotlin repo (2.0+) via this plugin.
+    id("org.jetbrains.kotlin.plugin.compose") version "2.3.20" apply false
+    // Hilt pinned to 2.57.2: 2.59.x introduced a hard "requires AGP 9.0.0+"
+    // gate. 2.57.2 works cleanly with AGP 8.x.
     id("com.google.dagger.hilt.android") version "2.57.2" apply false
-    id("org.jetbrains.kotlin.plugin.serialization") version "2.1.20" apply false
-    id("com.google.devtools.ksp") version "2.1.20-1.0.32" apply false
+    id("org.jetbrains.kotlin.plugin.serialization") version "2.3.20" apply false
+    id("com.google.devtools.ksp") version "2.3.15" apply false
 }

@@ -1,201 +1,139 @@
-package com.cairn.app.domain.usecase
+package com.cairn.app.data.repository
 
-import androidx.sqlite.db.SimpleSQLiteQuery
-import androidx.sqlite.db.SupportSQLiteQuery
+import androidx.paging.Pager
+import androidx.paging.PagingConfig
+import androidx.paging.PagingData
+import com.cairn.app.data.local.dao.CallLogDao
+import com.cairn.app.data.local.dao.PeriodCount
+import com.cairn.app.data.local.db.CairnDatabase
+import com.cairn.app.data.local.entity.CallLogEntity
 import com.cairn.app.data.local.entity.CallType
-import java.text.Normalizer
-import java.time.Month
-import java.time.YearMonth
+import com.cairn.app.domain.usecase.SearchQueryParser
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
+import java.time.LocalDate
 import java.time.ZoneId
-import java.util.Locale
+import java.time.ZoneOffset
+import javax.inject.Inject
+import javax.inject.Singleton
 
-/**
- * Turns a free-text query like:
- *   "David 2023", "calls ending in 4421", "missed calls in March",
- *   "calls longer than 20 minutes"
- * into a structured [ParsedSearch], which [buildRawQuery] turns into a
- * single indexed SQL query against `call_logs` (+ FTS for the free-text
- * remainder). This keeps search feeling instant even on millions of rows
- * because every clause maps to an existing index.
- */
-data class ParsedSearch(
-    val freeText: String? = null,
-    val callType: CallType? = null,
-    val yearMonth: YearMonth? = null,
-    val year: Int? = null,
-    val minDurationSeconds: Int? = null,
-    val maxDurationSeconds: Int? = null,
-    val endsWithDigits: String? = null,
-    val startsWithDigits: String? = null,
-    /** Inclusive epoch-milli range for relative phrases ("today", "this week"). */
-    val rangeStartEpoch: Long? = null,
-    val rangeEndEpoch: Long? = null
+data class DashboardStats(
+    val totalCalls: Long,
+    val oldestRecordEpoch: Long?,
+    val totalDurationSeconds: Long,
+    val averageDurationSeconds: Double,
+    val longestCall: CallLogEntity?,
+    val mostContactedContactId: Long?,
+    val monthlyActivity: List<PeriodCount>,
+    val yearlyActivity: List<PeriodCount>
 )
 
-object SearchQueryParser {
+private const val PAGE_SIZE = 50
 
-    private val callTypeWords = mapOf(
-        "missed" to CallType.MISSED,
-        "incoming" to CallType.INCOMING,
-        "outgoing" to CallType.OUTGOING,
-        "rejected" to CallType.REJECTED,
-        "declined" to CallType.REJECTED,
-        "blocked" to CallType.BLOCKED,
-        "unknown" to CallType.UNKNOWN
-    )
+@Singleton
+class CallLogRepository @Inject constructor(
+    private val dao: CallLogDao,
+    private val database: CairnDatabase
+) {
+    private fun pager(source: () -> androidx.paging.PagingSource<Int, CallLogEntity>) =
+        Pager(PagingConfig(pageSize = PAGE_SIZE, prefetchDistance = PAGE_SIZE, enablePlaceholders = false)) {
+            source()
+        }.flow
 
-    private val monthNames = Month.entries.associateBy { it.name.lowercase(Locale.US) }
+    fun timeline(): Flow<PagingData<CallLogEntity>> = pager { dao.pagingAll() }
 
-    fun parse(input: String, nowYear: Int, today: java.time.LocalDate = java.time.LocalDate.now()): ParsedSearch {
-        var text = " ${input.trim().lowercase(Locale.US)} "
-        var callType: CallType? = null
-        var year: Int? = null
-        var month: Month? = null
-        var minDuration: Int? = null
-        var endsWith: String? = null
-        var startsWith: String? = null
-        var rangeStart: Long? = null
-        var rangeEnd: Long? = null
+    fun forContact(contactId: Long): Flow<PagingData<CallLogEntity>> = pager { dao.pagingForContact(contactId) }
 
-        for ((word, type) in callTypeWords) {
-            if (text.contains(" $word ") || text.contains("$word ")) {
-                callType = type
-                text = text.replace(word, " ")
+    fun forRange(start: LocalDate, end: LocalDate, zone: ZoneId = ZoneId.systemDefault()): Flow<PagingData<CallLogEntity>> {
+        val startEpoch = start.atStartOfDay(zone).toInstant().toEpochMilli()
+        val endEpoch = end.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        return pager { dao.pagingForRange(startEpoch, endEpoch) }
+    }
+
+    fun byType(type: CallType): Flow<PagingData<CallLogEntity>> = pager { dao.pagingByType(type) }
+
+    /** The single entry point for the Search screen — parses natural language, then runs one indexed query. */
+    fun search(rawQuery: String, nowYear: Int = LocalDate.now().year): Flow<PagingData<CallLogEntity>> {
+        val parsed = SearchQueryParser.parse(rawQuery, nowYear)
+        val hasStructuredFilters = parsed.callType != null || parsed.yearMonth != null ||
+            parsed.year != null || parsed.minDurationSeconds != null ||
+            parsed.endsWithDigits != null || parsed.startsWithDigits != null ||
+            parsed.rangeStartEpoch != null
+
+        return if (hasStructuredFilters) {
+            val sql = SearchQueryParser.buildRawQuery(parsed)
+            pager { dao.pagingFiltered(sql) }
+        } else {
+            val ftsTokens = rawQuery.trim().split(Regex("\\s+"))
+                .map { it.replace(Regex("[^a-zA-Z0-9]"), "") }
+                .filter { it.isNotBlank() }
+                .joinToString(" ") { "$it*" }
+            if (ftsTokens.isBlank()) {
+                // Punctuation-only query: no FTS tokens; return no rows
+                // rather than an invalid MATCH '*' query.
+                pager { dao.pagingFiltered(androidx.sqlite.db.SimpleSQLiteQuery("SELECT * FROM call_logs WHERE 1 = 0")) }
+            } else {
+                pager { dao.pagingSearch(ftsTokens) }
             }
         }
+    }
 
-        Regex("""\b(19|20)\d{2}\b""").find(text)?.let {
-            year = it.value.toInt()
-            text = text.replace(it.value, " ")
+    /** Archive Explorer: filter by call type and/or calendar year (null = any). */
+    fun archiveFiltered(type: CallType?, year: Int?): Flow<PagingData<CallLogEntity>> {
+        val clauses = mutableListOf<String>()
+        val args = mutableListOf<Any?>()
+        if (type != null) { clauses += "callType = ?"; args += type.name }
+        if (year != null) {
+            val zone = ZoneId.systemDefault()
+            clauses += "timestampEpoch >= ? AND timestampEpoch < ?"
+            args += LocalDate.of(year, 1, 1).atStartOfDay(zone).toInstant().toEpochMilli()
+            args += LocalDate.of(year + 1, 1, 1).atStartOfDay(zone).toInstant().toEpochMilli()
         }
+        val where = if (clauses.isEmpty()) "" else " WHERE " + clauses.joinToString(" AND ")
+        val sql = "SELECT * FROM call_logs$where ORDER BY timestampEpoch DESC"
+        return pager { dao.pagingFiltered(androidx.sqlite.db.SimpleSQLiteQuery(sql, args.toTypedArray())) }
+    }
 
-        for ((name, m) in monthNames) {
-            if (text.contains(name)) {
-                month = m
-                text = text.replace(name, " ")
-                break
-            }
-        }
+    suspend fun addOrUpdateNote(callId: Long, note: String?) = dao.setNote(callId, note)
 
-        Regex("""(longer than|more than|over|>)\s*(\d+)\s*(min|minute|minutes)""").find(text)?.let {
-            minDuration = it.groupValues[2].toInt() * 60
-            text = text.replace(it.value, " ")
-        }
+    suspend fun insertArchived(entry: CallLogEntity) = dao.insert(entry)
 
-        Regex("""ending in\s*(\d{2,})""").find(text)?.let {
-            endsWith = it.groupValues[1]
-            text = text.replace(it.value, " ")
-        }
-        Regex("""starting with\s*(\d{2,})""").find(text)?.let {
-            startsWith = it.groupValues[1]
-            text = text.replace(it.value, " ")
-        }
-        // Bare trailing digit run of 4+ with no other context => treat as "ends with"
-        if (endsWith == null && startsWith == null) {
-            Regex("""\b(\d{4,})\b""").find(text)?.let {
-                endsWith = it.value
-                text = text.replace(it.value, " ")
-            }
-        }
+    /** Batched insert used by the initial full-history import and by the archival worker. */
+    suspend fun insertBatch(entries: List<CallLogEntity>, batchSize: Int = 500) {
+        entries.chunked(batchSize).forEach { chunk -> dao.insertAll(chunk) }
+    }
 
-        // Relative ranges: "today", "yesterday", "this week", "last week", "this month"
-        val zone = ZoneId.systemDefault()
-        fun dayRange(start: java.time.LocalDate, endExclusive: java.time.LocalDate) {
-            rangeStart = start.atStartOfDay(zone).toInstant().toEpochMilli()
-            rangeEnd = endExclusive.atStartOfDay(zone).toInstant().toEpochMilli()
-        }
-        when {
-            text.contains(" this week ") -> { dayRange(today.minusDays(6), today.plusDays(1)); text = text.replace("this week", " ") }
-            text.contains(" last week ") -> { dayRange(today.minusDays(13), today.minusDays(6)); text = text.replace("last week", " ") }
-            text.contains(" this month ") -> { dayRange(today.withDayOfMonth(1), today.plusDays(1)); text = text.replace("this month", " ") }
-            text.contains(" yesterday ") -> { dayRange(today.minusDays(1), today); text = text.replace("yesterday", " ") }
-            text.contains(" today ") -> { dayRange(today, today.plusDays(1)); text = text.replace("today", " ") }
-        }
+    suspend fun dashboardStats(): DashboardStats {
+        val total = dao.totalCount()
+        val oldest = dao.oldestTimestamp()
+        val totalDuration = dao.totalDurationSeconds() ?: 0
+        val avgDuration = dao.averageDurationSeconds() ?: 0.0
+        val longest = dao.longestCall()
+        val mostContacted = dao.mostContactedContactId()?.contactId
+        val since = LocalDate.now().minusMonths(12).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        val monthly = dao.monthlyActivity(since)
+        val yearly = dao.yearlyActivity()
 
-        // Drop filler words so "missed calls in March" doesn't FTS-match "calls in"
-        val stopwords = setOf("call", "calls", "in", "the", "from", "to", "with", "me", "my", "all", "show", "find")
-        val remaining = text.replace(Regex("\\s+"), " ").trim()
-            .split(" ").filter { it.isNotBlank() && it !in stopwords }
-            .joinToString(" ").ifBlank { null }
-        // Month without a year means the most recent occurrence of that month.
-        val effectiveYear = year ?: month?.let { if (it.value > today.monthValue) today.year - 1 else today.year }
-        val ym = if (effectiveYear != null && month != null) YearMonth.of(effectiveYear, month) else null
-
-        return ParsedSearch(
-            freeText = remaining,
-            callType = callType,
-            yearMonth = ym,
-            year = if (ym == null) year else null,
-            rangeStartEpoch = rangeStart,
-            rangeEndEpoch = rangeEnd,
-            minDurationSeconds = minDuration,
-            endsWithDigits = endsWith,
-            startsWithDigits = startsWith
+        return DashboardStats(
+            totalCalls = total,
+            oldestRecordEpoch = oldest,
+            totalDurationSeconds = totalDuration,
+            averageDurationSeconds = avgDuration,
+            longestCall = longest,
+            mostContactedContactId = mostContacted,
+            monthlyActivity = monthly,
+            yearlyActivity = yearly
         )
     }
 
-    /** Builds one raw SQL query combining every recognized clause against indexed columns. */
-    fun buildRawQuery(parsed: ParsedSearch, zone: ZoneId = ZoneId.systemDefault()): SupportSQLiteQuery {
-        val clauses = mutableListOf<String>()
-        val args = mutableListOf<Any?>()
+    suspend fun availableYears(): List<String> = dao.availableYears()
 
-        if (parsed.callType != null) {
-            clauses += "callType = ?"
-            args += parsed.callType.name
-        }
-        parsed.yearMonth?.let { ym ->
-            val start = ym.atDay(1).atStartOfDay(zone).toInstant().toEpochMilli()
-            val end = ym.atEndOfMonth().plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
-            clauses += "timestampEpoch >= ? AND timestampEpoch < ?"
-            args += start; args += end
-        }
-        parsed.year?.let { y ->
-            val start = java.time.LocalDate.of(y, 1, 1).atStartOfDay(zone).toInstant().toEpochMilli()
-            val end = java.time.LocalDate.of(y + 1, 1, 1).atStartOfDay(zone).toInstant().toEpochMilli()
-            clauses += "timestampEpoch >= ? AND timestampEpoch < ?"
-            args += start; args += end
-        }
-        if (parsed.rangeStartEpoch != null && parsed.rangeEndEpoch != null) {
-            clauses += "timestampEpoch >= ? AND timestampEpoch < ?"
-            args += parsed.rangeStartEpoch; args += parsed.rangeEndEpoch
-        }
-        parsed.minDurationSeconds?.let {
-            clauses += "durationSeconds >= ?"
-            args += it
-        }
-        parsed.endsWithDigits?.let {
-            clauses += "normalizedNumber LIKE ?"
-            args += "%$it"
-        }
-        parsed.startsWithDigits?.let {
-            clauses += "normalizedNumber LIKE ?"
-            args += "$it%"
-        }
-
-        val base = if (parsed.freeText.isNullOrBlank()) {
-            "SELECT * FROM call_logs"
-        } else {
-            // Prefix-match every token against the FTS mirror for the free-text remainder
-            val ftsTokens = parsed.freeText.split(" ")
-                .map { escapeFtsToken(it) }
-                .filter { it.isNotBlank() }
-                .joinToString(" ") { "$it*" }
-            if (ftsTokens.isNotBlank()) {
-                clauses += "id IN (SELECT rowid FROM call_logs_fts WHERE call_logs_fts MATCH ?)"
-                args += ftsTokens
-            } else {
-                clauses += "1 = 0"
-            }
-            "SELECT * FROM call_logs"
-        }
-
-        val where = if (clauses.isEmpty()) "" else " WHERE " + clauses.joinToString(" AND ")
-        val sql = "$base$where ORDER BY timestampEpoch DESC"
-        return SimpleSQLiteQuery(sql, args.toTypedArray())
+    suspend fun runIntegrityCheck(): Boolean = withContext(Dispatchers.IO) {
+        database.runIntegrityCheckBlocking()
     }
 
-    private fun escapeFtsToken(token: String): String {
-        val normalized = Normalizer.normalize(token, Normalizer.Form.NFKD)
-        return normalized.replace(Regex("[^a-zA-Z0-9]"), "")
+    suspend fun vacuum() = withContext(Dispatchers.IO) {
+        database.vacuumBlocking()
     }
 }

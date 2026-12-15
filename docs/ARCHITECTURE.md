@@ -263,20 +263,23 @@ See `backend/render.yaml` — one-click Blueprint deploy:
 
 ---
 
-## 13. What's implemented as real code here vs. specified
+## 13. Implementation status (verified 2026-12-16)
 
-**Implemented (runnable/compilable source, in `android/` and `backend/`):**
-Room entities + DAOs + FTS setup, SQLCipher integration, keystore-backed
-crypto module, backup encrypt/decrypt module, repository layer, core
-ViewModels (Search, Timeline, Contacts, Dashboard), Navigation Compose
-graph, theme + design tokens, Home/Search/Timeline/ContactDetail/Dashboard
-composables, WorkManager archival + backup workers, full FastAPI backend
-with auth/backup routers, Dockerfile, render.yaml, GitHub Actions CI.
+**Implemented and verified:** Room entities + DAOs + FTS, SQLCipher with
+Keystore-wrapped key, idempotent contacts import and deduplicated call
+archival, natural-language search, onboarding/permissions, biometric /
+device-credential lock with auto-lock, Tags, Archive Explorer filters,
+Settings (Backup/Security/Appearance/Database Health), passphrase-encrypted
+backup (AES-256-GCM, PBKDF2-HMAC-SHA256, 600k iterations, `CAIRN1` format)
+with local + cloud restore, full FastAPI backend with auth/backup routers,
+Dockerfile, render.yaml, GitHub Actions CI.
 
-**Specified but left as stubs/TODOs for you to flesh out:** remaining
-screens (Onboarding, Permissions, Tags, Archive Explorer, Appearance, DB
-Health polish), full biometric enrollment UI, heatmap chart rendering,
-instrumented tests, and Play Store release signing — each has a clear
-file/location and a `// TODO` describing exactly what belongs there, so
-the project compiles and runs end-to-end today and is extendable without
-re-architecting anything.
+Verification: `assembleDebug` + `assembleRelease` (R8) build, `lintDebug`
+0 errors, 11 Android JVM unit tests and 9 backend pytest tests pass,
+backend Docker image builds in CI. Toolchain: Gradle 8.14.9, AGP 8.13.2,
+Kotlin 2.3.20, KSP 2.3.15, JDK 17, SDK 36/26.
+
+**Still owner-only / future work:** production signing keystore and GitHub
+secrets, Render deployment, on-device testing with real data, Play Store
+submission, instrumented (on-device) tests, and polish such as heatmap
+chart rendering. See `RELEASE.md` for the exact remaining steps.
