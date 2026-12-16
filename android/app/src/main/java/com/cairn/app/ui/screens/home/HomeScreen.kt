@@ -82,6 +82,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cairn.app.data.local.dao.ContactSummary
+import com.cairn.app.domain.Greeting
+import com.cairn.app.ui.components.rememberCairnPreferences
+import com.cairn.app.worker.ArchiveSync
 import com.cairn.app.domain.PhoneGrouping
 import com.cairn.app.telephony.CallActions
 import com.cairn.app.telephony.rememberCallLauncher
@@ -92,6 +95,8 @@ import com.cairn.app.ui.components.callTypeLabel
 import com.cairn.app.ui.components.EmptyState
 import com.cairn.app.ui.components.PillButton
 import com.cairn.app.ui.components.SearchPill
+import com.cairn.app.ui.components.animatedCardBrush
+import com.cairn.app.ui.components.cardEntrance
 import com.cairn.app.ui.components.pressScale
 import com.cairn.app.ui.theme.CairnColors
 import kotlinx.coroutines.delay
@@ -136,7 +141,11 @@ fun HomeScreen(
     var bannerDismissed by rememberSaveable { mutableStateOf(false) }
     val roleLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
-    ) { isDefaultDialer = CallActions.isDefaultDialer(context) }
+    ) {
+        isDefaultDialer = CallActions.isDefaultDialer(context)
+        // Becoming the phone app can unlock call-log access: archive now.
+        if (isDefaultDialer) ArchiveSync.enqueueSyncNow(context)
+    }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
@@ -154,7 +163,13 @@ fun HomeScreen(
         verticalArrangement = Arrangement.spacedBy(22.dp)
     ) {
         item(key = "header") {
-            Entrance(0) { HomeHeader(onOpenDialer = onOpenDialer, onOpenSettings = onOpenSettings) }
+            Entrance(0) {
+                HomeHeader(
+                    profileName = rememberCairnPreferences().profileName,
+                    onOpenDialer = onOpenDialer,
+                    onOpenSettings = onOpenSettings
+                )
+            }
         }
         item(key = "search") {
             Entrance(60) {
@@ -344,41 +359,56 @@ private fun Entrance(delayMs: Long, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun HomeHeader(onOpenDialer: () -> Unit, onOpenSettings: () -> Unit) {
-    val greeting = when (LocalTime.now().hour) {
-        in 5..11 -> "Good morning"
-        in 12..16 -> "Good afternoon"
-        in 17..21 -> "Good evening"
-        else -> "Up late?"
-    }
-    val date = LocalDate.now()
-        .format(DateTimeFormatter.ofPattern("EEEE, MMMM d", androidx.compose.ui.platform.LocalConfiguration.current.locales[0]))
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
+private fun HomeHeader(
+    profileName: String,
+    onOpenDialer: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    // Full-width greeting + full date, sentence case, allowed to wrap —
+    // never squeezed into one tiny caps line beside the buttons (v1.3.0).
+    val greeting = Greeting.greetingForHour(LocalTime.now().hour, profileName)
+    val date = LocalDate.now().format(
+        DateTimeFormatter.ofPattern(
+            "EEEE, d MMMM yyyy",
+            androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
+        )
+    )
+    Column(Modifier.fillMaxWidth()) {
+        Text(
+            greeting,
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.primary
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            date,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                "$greeting · $date".uppercase(),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                "Cairn",
+                style = MaterialTheme.typography.displayLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f)
             )
-            Text("Cairn", style = MaterialTheme.typography.displayLarge)
+            CircleIconButton(
+                icon = Icons.Filled.Settings,
+                description = "Settings",
+                container = MaterialTheme.colorScheme.surfaceVariant,
+                content = MaterialTheme.colorScheme.onSurface,
+                onClick = onOpenSettings
+            )
+            Spacer(Modifier.width(10.dp))
+            CircleIconButton(
+                icon = Icons.Filled.Dialpad,
+                description = "Open dialer",
+                container = MaterialTheme.colorScheme.primary,
+                content = MaterialTheme.colorScheme.onPrimary,
+                onClick = onOpenDialer
+            )
         }
-        CircleIconButton(
-            icon = Icons.Filled.Settings,
-            description = "Settings",
-            container = MaterialTheme.colorScheme.surfaceVariant,
-            content = MaterialTheme.colorScheme.onSurface,
-            onClick = onOpenSettings
-        )
-        Spacer(Modifier.width(10.dp))
-        CircleIconButton(
-            icon = Icons.Filled.Dialpad,
-            description = "Open dialer",
-            container = MaterialTheme.colorScheme.primary,
-            content = MaterialTheme.colorScheme.onPrimary,
-            onClick = onOpenDialer
-        )
     }
 }
 
@@ -429,9 +459,16 @@ private fun SectionRow(title: String, actionLabel: String? = null, onAction: (()
 @Composable
 private fun DefaultDialerBanner(onMakeDefault: () -> Unit, onDismiss: () -> Unit) {
     Surface(
-        color = MaterialTheme.colorScheme.primary,
+        color = Color.Transparent,
         shape = RoundedCornerShape(32.dp),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(32.dp))
+            .background(
+                animatedCardBrush(
+                    base = MaterialTheme.colorScheme.primary,
+                    glow = MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)
+                )
+            )
+            .cardEntrance()
     ) {
         Box {
             Column(Modifier.padding(24.dp)) {
@@ -519,9 +556,16 @@ private fun requestDefaultDialer(context: Context, launch: (Intent) -> Unit) {
 private fun StatsStrip(state: HomeUiState, onOpenDashboard: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant,
+        color = Color.Transparent,
         shape = RoundedCornerShape(32.dp),
-        modifier = Modifier.fillMaxWidth().pressScale(interaction)
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(32.dp))
+            .background(
+                animatedCardBrush(
+                    base = MaterialTheme.colorScheme.surfaceVariant,
+                    glow = MaterialTheme.colorScheme.primary.copy(alpha = 0.20f)
+                )
+            )
+            .pressScale(interaction)
             .clickable(interactionSource = interaction, indication = null, onClick = onOpenDashboard)
     ) {
         Row(
@@ -588,6 +632,7 @@ private fun FavoriteBubble(contact: ContactSummary, onOpen: () -> Unit, onCall: 
         Text(
             contact.displayName.substringBefore(' '),
             style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
@@ -669,9 +714,17 @@ private fun SmartGroupCard(
 ) {
     val interaction = remember { MutableInteractionSource() }
     Surface(
-        color = color,
+        color = Color.Transparent,
         shape = RoundedCornerShape(28.dp),
-        modifier = modifier.pressScale(interaction)
+        modifier = modifier.clip(RoundedCornerShape(28.dp))
+            .background(
+                animatedCardBrush(
+                    base = color,
+                    glow = color.copy(alpha = 0.68f)
+                )
+            )
+            .cardEntrance()
+            .pressScale(interaction)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
     ) {
         Column(Modifier.padding(18.dp)) {
@@ -733,9 +786,16 @@ private fun QuickTiles(
             items(tiles, key = { it.label }) { tile ->
                 val interaction = remember { MutableInteractionSource() }
                 Surface(
-                    color = tile.color,
+                    color = Color.Transparent,
                     shape = RoundedCornerShape(28.dp),
                     modifier = Modifier.size(width = 104.dp, height = 104.dp)
+                        .clip(RoundedCornerShape(28.dp))
+                        .background(
+                            animatedCardBrush(
+                                base = tile.color,
+                                glow = tile.color.copy(alpha = 0.68f)
+                            )
+                        )
                         .pressScale(interaction)
                         .clickable(
                             interactionSource = interaction,

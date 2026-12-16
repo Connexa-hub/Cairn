@@ -150,7 +150,12 @@ fun DialerScreen(
     // Default-dialer role request (RoleManager on API 29+, legacy dialog below).
     val roleLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
-    ) { refreshExternalState() }
+    ) {
+        refreshExternalState()
+        if (CallActions.isDefaultDialer(context)) {
+            com.cairn.app.worker.ArchiveSync.enqueueSyncNow(context)
+        }
+    }
 
     // Incoming-call notifications need POST_NOTIFICATIONS on API 33+;
     // ask once when Cairn is (or becomes) the default phone app.
@@ -159,8 +164,13 @@ fun DialerScreen(
         ActivityResultContracts.RequestPermission()
     ) { }
     LaunchedEffect(isDefaultDialer) {
+        // Guarded ask: only as the default phone app, only once, and only
+        // if the permission isn't already granted.
         if (isDefaultDialer && !askedNotifications &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            androidx.core.content.ContextCompat.checkSelfPermission(
+                context, Manifest.permission.POST_NOTIFICATIONS
+            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
         ) {
             askedNotifications = true
             notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)

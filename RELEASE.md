@@ -1,14 +1,17 @@
 # Releasing Cairn
 
-Current version: **1.3.0** (`versionCode 4`) — reference-faithful
-layout/transitions and start-route setting on top of 1.2.0
+Current version: **1.4.0** (`versionCode 6`) — device-test fixes
+(invisible names, insets, greeting/name, Search, role-first permissions,
+lock gating, animated onboarding/cards, new icon, call recording,
+default-avatar system) on top of 1.3.0 (reference-faithful layout/transitions and
+start-route setting) and 1.2.0
 (Recents|Contacts tabs, dual-SIM selection, Cairn-native editor,
 Call/Contacts settings, dark/day themes + accent colour, flagship
 call screen with picture/video wallpaper). The v1.0.0 base compiles, lints, and
 passes tests locally and in CI (verified 2026-12-16: `assembleDebug`,
 `assembleRelease`, `lintDebug`, Android JVM unit tests, 9 backend tests,
 backend Docker build) and was confirmed working on a real device. Before
-tagging v1.3.0, re-run the same checks on the 1.3 tree (CI does this on
+tagging v1.4.0, re-run the same checks on the 1.4.0 tree (CI does this on
 every push/PR) and smoke-test the dialer, default-phone-app flow, and
 widget on a real device with real calls — telecom behavior varies by OEM.
 

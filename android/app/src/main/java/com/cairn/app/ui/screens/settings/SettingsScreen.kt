@@ -10,8 +10,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -60,11 +62,17 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.cairn.app.BuildConfig
 import com.cairn.app.telephony.CallActions
 import com.cairn.app.ui.components.CairnAvatar
 import com.cairn.app.ui.components.CairnCard
 import com.cairn.app.ui.components.CairnHeader
 import com.cairn.app.ui.components.PillButton
+import com.cairn.app.ui.components.ProfileNameDialog
+import com.cairn.app.ui.components.imeAwareInsets
+import com.cairn.app.ui.components.rememberCairnPreferences
+import com.cairn.app.ui.components.rememberPrefsViewModel
+import com.cairn.app.worker.ArchiveSync
 
 /**
  * Settings hub. The two dialer-style screens (Call Settings from Recents,
@@ -94,7 +102,13 @@ fun SettingsScreen(
 
     val roleLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
-    ) { isDefaultDialer = CallActions.isDefaultDialer(context) }
+    ) {
+        isDefaultDialer = CallActions.isDefaultDialer(context)
+        if (isDefaultDialer) ArchiveSync.enqueueSyncNow(context)
+    }
+    val prefs = rememberCairnPreferences()
+    val prefsViewModel = rememberPrefsViewModel()
+    var showProfileDialog by remember { mutableStateOf(false) }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -121,7 +135,7 @@ fun SettingsScreen(
         Modifier
             .fillMaxSize()
             .statusBarsPadding()
-            .navigationBarsPadding()
+            .windowInsetsPadding(imeAwareInsets(WindowInsets.navigationBars))
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 20.dp)
     ) {
@@ -132,30 +146,41 @@ fun SettingsScreen(
         )
         Spacer(Modifier.height(22.dp))
 
-        // Profile-ish hero in the user's accent.
-        Surface(color = accent, shape = RoundedCornerShape(32.dp), modifier = Modifier.fillMaxWidth()) {
+        // Profile hero in the user's accent: tap to set/edit the name
+        // Cairn greets them by (blank until they choose one).
+        Surface(
+            color = accent, shape = RoundedCornerShape(32.dp),
+            modifier = Modifier.fillMaxWidth().clickable { showProfileDialog = true }
+        ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.padding(20.dp)
             ) {
-                CairnAvatar(name = "Cairn", size = 64.dp)
+                CairnAvatar(
+                    name = prefs.profileName.takeIf { it.isNotBlank() } ?: "Cairn",
+                    size = 64.dp
+                )
                 Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
-                        "Your archive",
+                        prefs.profileName.takeIf { it.isNotBlank() } ?: "Your archive",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.ExtraBold,
                         color = onAccent
                     )
                     Text(
-                        "Local-first · encrypted · no account",
+                        if (prefs.profileName.isBlank()) {
+                            "Tap to tell Cairn your name"
+                        } else {
+                            "Local-first · encrypted · no account"
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = onAccent.copy(alpha = 0.65f)
                     )
                 }
                 Surface(color = onAccent, shape = CircleShape) {
                     Text(
-                        "v1.2.0",
+                        "v${BuildConfig.VERSION_NAME}",
                         style = MaterialTheme.typography.labelMedium,
                         color = accent,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
@@ -353,5 +378,13 @@ fun SettingsScreen(
             }
         }
         Spacer(Modifier.height(24.dp))
+    }
+
+    if (showProfileDialog) {
+        ProfileNameDialog(
+            currentName = prefs.profileName,
+            onSave = prefsViewModel::setProfileName,
+            onDismiss = { showProfileDialog = false }
+        )
     }
 }

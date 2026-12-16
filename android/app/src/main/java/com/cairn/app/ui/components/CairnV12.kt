@@ -69,6 +69,10 @@ class CairnPrefsViewModel @Inject constructor(
     val preferences: StateFlow<CairnPreferences> = preferencesRepository.preferences
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CairnPreferences())
 
+    fun setProfileName(name: String) {
+        viewModelScope.launch { preferencesRepository.setProfileName(name) }
+    }
+
     fun setBlocked(number: String, blocked: Boolean) {
         viewModelScope.launch {
             val current = preferencesRepository.current().blockedNumbers

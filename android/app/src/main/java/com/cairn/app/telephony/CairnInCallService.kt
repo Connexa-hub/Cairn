@@ -135,6 +135,7 @@ class CairnInCallService : InCallService() {
     }
 
     override fun onDestroy() {
+        if (CallRecorder.isRecording()) CallRecorder.stop()
         stopFlash()
         scope.cancel()
         CallManager.onCallsChanged = null
@@ -145,6 +146,18 @@ class CairnInCallService : InCallService() {
 
     private fun syncUiAndNotification() {
         val primary = CallManager.primary()
+        // Auto-record: start when a call becomes ACTIVE (never while
+        // ringing/dialing), stop/save when it ends. Manual recording from
+        // the call screen shares CallRecorder, so auto-start is a no-op
+        // if the user already pressed Record. Without RECORD_AUDIO this
+        // silently does nothing — permission is asked contextually in
+        // Call Settings / on the call screen, never from the service.
+        when {
+            primary != null && primary.isActive && prefs.autoRecordCalls ->
+                CallRecorder.start(this, primary.number, primary.displayName)
+            primary == null || primary.isDisconnected ->
+                if (CallRecorder.isRecording()) CallRecorder.stop()
+        }
         // Flash-call: blink the torch only while actually ringing.
         if (primary?.isRinging == true && prefs.flashCall) startFlash() else stopFlash()
         // Short buzz when a call connects, if the user wants it.

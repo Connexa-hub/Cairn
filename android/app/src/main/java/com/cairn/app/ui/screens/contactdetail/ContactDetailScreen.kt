@@ -168,7 +168,7 @@ fun ContactDetailScreen(
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = WindowInsets.systemBars
+        contentWindowInsets = com.cairn.app.ui.components.imeAwareInsets(WindowInsets.systemBars)
     ) { padding ->
         val c = contact
         if (c == null) {

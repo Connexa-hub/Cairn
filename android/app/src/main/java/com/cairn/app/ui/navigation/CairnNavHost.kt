@@ -13,7 +13,9 @@ import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material3.*
+import android.os.SystemClock
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -35,6 +37,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.cairn.app.data.preferences.CairnPreferences
+import com.cairn.app.data.security.BiometricAuthManager
 import com.cairn.app.data.preferences.PreferencesRepository
 import com.cairn.app.ui.components.pressScale
 import com.cairn.app.ui.screens.appearance.AppearanceScreen
@@ -159,18 +162,35 @@ fun CairnNavHost(
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
 
+    // The lock gates the session, not the entry path (v1.4.0): external
+    // routes are allowlisted, a cold start with the lock on always lands
+    // on LOCK first, and a warm intent arriving while locked is stashed
+    // in pendingRoute and honoured only after unlock.
+    val externalRoute = remember(initialRoute) {
+        LockRouting.sanitizeExternalRoute(initialRoute)
+    }
+    var pendingRoute by rememberSaveable { mutableStateOf<String?>(null) }
+    var handledExternalRoute by rememberSaveable { mutableStateOf<String?>(null) }
+    // True when LOCK was pushed over an existing stack (auto-lock / Lock
+    // now): unlocking pops back to where the user was instead of
+    // navigating to the start route.
+    var lockReturnsToPrevious by rememberSaveable { mutableStateOf(false) }
+
     LaunchedEffect(splashFinished, preferences) {
         val prefs = preferences ?: return@LaunchedEffect
         if (!splashFinished) return@LaunchedEffect
         if (navController.currentDestination?.route != Routes.SPLASH) return@LaunchedEffect
-        val destination = when {
-            !prefs.onboardingDone -> Routes.ONBOARDING
-            prefs.lockEnabled && initialRoute == null -> Routes.LOCK
-            // An external intent (dialer/widget) always wins over the
-            // user's chosen start route.
-            initialRoute != null -> initialRoute
-            else -> Routes.startDestination(prefs.startRoute)
+        val destination = LockRouting.coldStartDestination(
+            onboardingDone = prefs.onboardingDone,
+            lockEnabled = prefs.lockEnabled,
+            externalRoute = externalRoute,
+            startRoute = prefs.startRoute
+        )
+        if (destination == Routes.LOCK) {
+            pendingRoute = externalRoute
+            lockReturnsToPrevious = false
         }
+        handledExternalRoute = externalRoute
         navController.navigate(destination) {
             popUpTo(Routes.SPLASH) { inclusive = true }
             launchSingleTop = true
@@ -178,41 +198,59 @@ fun CairnNavHost(
     }
 
     // External intents arriving while already running (onNewIntent).
-    LaunchedEffect(initialRoute) {
-        val route = initialRoute ?: return@LaunchedEffect
-        val current = navController.currentDestination?.route
-        if (current != null && current != Routes.SPLASH && current != route) {
-            navController.navigateSingleTop(route)
+    LaunchedEffect(externalRoute, currentRoute, preferences) {
+        val route = externalRoute ?: return@LaunchedEffect
+        if (route == handledExternalRoute) return@LaunchedEffect
+        val current = currentRoute ?: return@LaunchedEffect
+        if (current == Routes.SPLASH) return@LaunchedEffect // cold start handles it
+        val prefs = preferences ?: return@LaunchedEffect
+        handledExternalRoute = route
+        when {
+            // Locked (or still in first-run): stash, never navigate past
+            // the gate. Honoured after unlock / after first run.
+            LockRouting.shouldStashWarmIntent(current, prefs.lockEnabled) ||
+                current == Routes.ONBOARDING || current == Routes.PERMISSIONS ->
+                pendingRoute = route
+            current != route -> navController.navigateSingleTop(route)
         }
     }
 
     val latestPreferences by rememberUpdatedState(preferences)
     val lifecycleOwner = LocalLifecycleOwner.current
-    var backgroundedAt by remember { mutableLongStateOf(0L) }
+    // elapsedRealtime (immune to clock changes), persisted across process
+    // death / configuration change via rememberSaveable.
+    var backgroundedAt by rememberSaveable { mutableLongStateOf(0L) }
     DisposableEffect(lifecycleOwner, navController) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_STOP -> backgroundedAt = System.currentTimeMillis()
-                Lifecycle.Event.ON_START -> {
+                Lifecycle.Event.ON_PAUSE -> {
+                    // The biometric prompt pauses the activity on some
+                    // OEMs; that pause must not start the auto-lock clock.
+                    if (!BiometricAuthManager.promptShowing) {
+                        backgroundedAt = SystemClock.elapsedRealtime()
+                    }
+                }
+                Lifecycle.Event.ON_RESUME -> {
                     val prefs = latestPreferences
                     val since = backgroundedAt
                     backgroundedAt = 0L
+                    if (BiometricAuthManager.promptShowing) {
+                        // Returning from our own prompt: never auto-lock.
+                        return@LifecycleEventObserver
+                    }
                     val route = navController.currentDestination?.route
-                    if (prefs != null && since != 0L && prefs.onboardingDone &&
-                        prefs.lockEnabled && route != null &&
-                        route !in AUTO_LOCK_EXEMPT_ROUTES &&
-                        System.currentTimeMillis() - since >= prefs.autoLockMinutes * 60_000L
+                    if (prefs != null && LockRouting.shouldAutoLock(
+                            onboardingDone = prefs.onboardingDone,
+                            lockEnabled = prefs.lockEnabled,
+                            currentRoute = route,
+                            exemptRoutes = AUTO_LOCK_EXEMPT_ROUTES,
+                            backgroundedAtElapsed = since,
+                            nowElapsed = SystemClock.elapsedRealtime(),
+                            autoLockMinutes = prefs.autoLockMinutes
+                        )
                     ) {
+                        lockReturnsToPrevious = true
                         navController.navigate(Routes.LOCK) {
-                            // Trim back to the user's start destination when
-                            // it is in the stack (popUpTo is a no-op if it
-                            // is not, so the lock still lands on top).
-                            // Dialpad needs the route pattern, not the
-                            // concrete "dialer?number=" navigation route.
-                            popUpTo(
-                                if (prefs.startRoute == "dialpad") Routes.DIALER
-                                else Routes.startDestination(prefs.startRoute)
-                            ) { inclusive = false }
                             launchSingleTop = true
                         }
                     }
@@ -266,12 +304,27 @@ fun CairnNavHost(
             }
 
             composable(Routes.PERMISSIONS) {
-                PermissionsScreen(onGranted = {
-                    navController.navigate(
-                        Routes.startDestination(preferences?.startRoute ?: "recents")
-                    ) {
-                        popUpTo(Routes.PERMISSIONS) { inclusive = true }
-                        launchSingleTop = true
+                PermissionsScreen(firstRun = true, onGranted = {
+                    // First run routes through the lock once when it is
+                    // enabled, so the user sees it works before relying
+                    // on it; any stashed external route waits behind it.
+                    val prefs = preferences
+                    if (prefs != null && prefs.lockEnabled) {
+                        lockReturnsToPrevious = false
+                        navController.navigate(Routes.LOCK) {
+                            popUpTo(Routes.PERMISSIONS) { inclusive = true }
+                            launchSingleTop = true
+                        }
+                    } else {
+                        navController.navigate(
+                            LockRouting.destinationAfterUnlock(
+                                pendingRoute, prefs?.startRoute ?: "recents"
+                            )
+                        ) {
+                            popUpTo(Routes.PERMISSIONS) { inclusive = true }
+                            launchSingleTop = true
+                        }
+                        pendingRoute = null
                     }
                 })
             }
@@ -282,14 +335,24 @@ fun CairnNavHost(
 
             composable(Routes.LOCK) {
                 LockScreen(onUnlocked = {
-                    // Unlock lands on the user's chosen start route; an
-                    // external intent that arrived while locked still wins.
-                    navController.navigate(
-                        initialRoute
-                            ?: Routes.startDestination(preferences?.startRoute ?: "recents")
+                    if (lockReturnsToPrevious && pendingRoute == null &&
+                        navController.previousBackStackEntry != null
                     ) {
-                        popUpTo(Routes.LOCK) { inclusive = true }
-                        launchSingleTop = true
+                        // Auto-lock / Lock now: back to where the user was.
+                        lockReturnsToPrevious = false
+                        navController.popBackStack()
+                    } else {
+                        // Cold start / first run: a stashed external route
+                        // wins over the user's chosen start route.
+                        val destination = LockRouting.destinationAfterUnlock(
+                            pendingRoute, preferences?.startRoute ?: "recents"
+                        )
+                        pendingRoute = null
+                        lockReturnsToPrevious = false
+                        navController.navigate(destination) {
+                            popUpTo(Routes.LOCK) { inclusive = true }
+                            launchSingleTop = true
+                        }
                     }
                 })
             }
@@ -466,7 +529,15 @@ fun CairnNavHost(
                 )
             }
             composable(Routes.BACKUP) { BackupScreen(onBack = { navController.popBackStack() }) }
-            composable(Routes.SECURITY) { SecurityScreen(onBack = { navController.popBackStack() }) }
+            composable(Routes.SECURITY) {
+                SecurityScreen(
+                    onBack = { navController.popBackStack() },
+                    onLockNow = {
+                        lockReturnsToPrevious = true
+                        navController.navigateSingleTop(Routes.LOCK)
+                    }
+                )
+            }
             composable(Routes.APPEARANCE) { AppearanceScreen(onBack = { navController.popBackStack() }) }
             composable(Routes.DB_HEALTH) { DatabaseHealthScreen(onBack = { navController.popBackStack() }) }
         }

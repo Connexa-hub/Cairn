@@ -1,8 +1,15 @@
 package com.cairn.app.ui.screens.onboarding
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -15,6 +22,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,20 +44,36 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.cairn.app.ui.components.CairnMark
+import com.cairn.app.ui.components.cardEntrance
 import com.cairn.app.ui.components.PillButton
+import com.cairn.app.ui.components.imeAwareInsets
+import com.cairn.app.ui.components.rememberCairnPreferences
+import com.cairn.app.ui.components.rememberPrefsViewModel
 import com.cairn.app.ui.screens.splash.CairnLogoMark
 import com.cairn.app.ui.theme.CairnColors
 import kotlinx.coroutines.launch
@@ -65,7 +93,7 @@ private data class OnboardingPage(
 private val pages = listOf(
     OnboardingPage(
         icon = Icons.Default.PhoneAndroid,
-        eyebrow = "CAIRN 1.1",
+        eyebrow = "CAIRN",
         title = "Your phone\nbook,\nsupercharged.",
         body = "Every contact and every call, archived forever on this device — " +
             "grouped, searchable in a blink, and never trimmed away like the " +
@@ -119,10 +147,52 @@ fun OnboardingScreen(onDone: () -> Unit) {
     val background by animateColorAsState(current.background, label = "onboardingBg")
     val foreground by animateColorAsState(current.foreground, label = "onboardingFg")
 
+    // Status/navigation bar icon contrast follows each page's luminance
+    // (green/white pages need dark icons, the black page light ones);
+    // restored to the app theme's contrast when onboarding leaves.
+    val view = LocalView.current
+    val prefs = rememberCairnPreferences()
+    val darkTheme = prefs.themeMode != "light"
+    SideEffect {
+        val window = (view.context as? android.app.Activity)?.window
+            ?: return@SideEffect
+        val controller = WindowCompat.getInsetsController(window, view)
+        val lightBars = background.luminance() > 0.5f
+        controller.isAppearanceLightStatusBars = lightBars
+        controller.isAppearanceLightNavigationBars = lightBars
+    }
+    DisposableEffect(view, darkTheme) {
+        onDispose {
+            val window = (view.context as? android.app.Activity)?.window
+            if (window != null) {
+                val controller = WindowCompat.getInsetsController(window, view)
+                controller.isAppearanceLightStatusBars = !darkTheme
+                controller.isAppearanceLightNavigationBars = !darkTheme
+            }
+        }
+    }
+
+    // Final first-run step: what should Cairn call you? Skippable, and
+    // the name is only ever what the user types here.
+    var askingName by rememberSaveable { mutableStateOf(false) }
+    val prefsViewModel = rememberPrefsViewModel()
+    if (askingName) {
+        NameStep(
+            onSave = { name ->
+                if (name.isNotBlank()) prefsViewModel.setProfileName(name)
+                onDone()
+            },
+            onSkip = onDone
+        )
+        return
+    }
+
     Column(
         Modifier
             .fillMaxSize()
             .background(background)
+            .statusBarsPadding()
+            .navigationBarsPadding()
             .padding(horizontal = 28.dp, vertical = 20.dp)
     ) {
         Row(
@@ -151,7 +221,7 @@ fun OnboardingScreen(onDone: () -> Unit) {
                 Surface(
                     color = foreground.copy(alpha = 0.12f),
                     shape = CircleShape,
-                    modifier = Modifier.clickable(onClick = onDone)
+                    modifier = Modifier.clickable { askingName = true }
                 ) {
                     Text(
                         "Skip",
@@ -168,27 +238,25 @@ fun OnboardingScreen(onDone: () -> Unit) {
             modifier = Modifier.weight(1f)
         ) { pageIndex ->
             val page = pages[pageIndex]
+            // Page transition: content scales/fades/slides with the swipe.
+            val pageOffset = (pagerState.currentPage - pageIndex) +
+                pagerState.currentPageOffsetFraction
             Column(
                 Modifier
                     .fillMaxSize()
+                    .graphicsLayer {
+                        val distance = kotlin.math.abs(pageOffset).coerceIn(0f, 1f)
+                        alpha = 1f - distance * 0.45f
+                        val scale = 1f - distance * 0.06f
+                        scaleX = scale
+                        scaleY = scale
+                        translationX = pageOffset * size.width * 0.12f
+                    }
                     .verticalScroll(rememberScrollState())
                     .padding(vertical = 24.dp),
                 verticalArrangement = Arrangement.Center
             ) {
-                Surface(
-                    color = page.foreground,
-                    shape = CircleShape,
-                    modifier = Modifier.size(76.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            page.icon,
-                            contentDescription = null,
-                            tint = page.background,
-                            modifier = Modifier.size(36.dp)
-                        )
-                    }
-                }
+                AnimatedPageIllustration(page)
                 Spacer(Modifier.height(26.dp))
                 Text(
                     page.eyebrow,
@@ -296,7 +364,7 @@ fun OnboardingScreen(onDone: () -> Unit) {
                 contentColor = background,
                 onClick = {
                     if (isLastPage) {
-                        onDone()
+                        askingName = true
                     } else {
                         scope.launch {
                             pagerState.animateScrollToPage(pagerState.currentPage + 1)
@@ -307,4 +375,173 @@ fun OnboardingScreen(onDone: () -> Unit) {
         }
         Spacer(Modifier.height(8.dp))
     }
+}
+
+/**
+ * "What should Cairn call you?" — the last first-run step. The chosen name
+ * is persisted as profileName and used in greetings; skipping leaves it
+ * blank and greetings carry no name. Editable later in My Profile /
+ * Settings. Never hard-coded.
+ */
+@Composable
+private fun NameStep(onSave: (String) -> Unit, onSkip: () -> Unit) {
+    var name by rememberSaveable { mutableStateOf("") }
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding()
+            .windowInsetsPadding(imeAwareInsets(WindowInsets.navigationBars))
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 28.dp, vertical = 20.dp)
+            .cardEntrance(),
+        verticalArrangement = Arrangement.Center
+    ) {
+        CairnMark(width = 72.dp, stoneColor = MaterialTheme.colorScheme.onBackground)
+        Spacer(Modifier.height(22.dp))
+        Text(
+            "One last thing",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary
+        )
+        Spacer(Modifier.height(10.dp))
+        Text(
+            "What should\nCairn call you?",
+            style = MaterialTheme.typography.displayMedium,
+            fontWeight = FontWeight.ExtraBold,
+            color = MaterialTheme.colorScheme.onBackground
+        )
+        Spacer(Modifier.height(16.dp))
+        Text(
+            "Cairn will greet you by this name. You can change it anytime " +
+                "in My Profile or Settings — or skip it and Cairn will " +
+                "greet you without a name.",
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(24.dp))
+        OutlinedTextField(
+            value = name,
+            onValueChange = { name = it },
+            singleLine = true,
+            label = { Text("Your name") },
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(24.dp))
+        PillButton(
+            text = if (name.isBlank()) "Continue" else "Nice to meet you",
+            icon = Icons.AutoMirrored.Filled.ArrowForward,
+            modifier = Modifier.fillMaxWidth(),
+            onClick = { onSave(name.trim()) }
+        )
+        Spacer(Modifier.height(12.dp))
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = CircleShape,
+                modifier = Modifier.clickable(onClick = onSkip)
+            ) {
+                Text(
+                    "Skip for now",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Animated page illustration: the page icon floats gently inside two
+ * slowly breathing rings, with the Cairn mark stacked beneath — designed
+ * motion, not a static glyph. All transform-only animation.
+ */
+@Composable
+private fun AnimatedPageIllustration(page: OnboardingPage) {
+    val transition = rememberInfiniteTransition(label = "onboardingArt")
+    val float by transition.animateFloat(
+        initialValue = -7f,
+        targetValue = 7f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2_600, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "onboardingFloat"
+    )
+    val breathe by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 3_400, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "onboardingBreathe"
+    )
+    Box(
+        Modifier.size(168.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        // Breathing rings.
+        Box(
+            Modifier
+                .size(156.dp)
+                .graphicsLayer {
+                    val scale = 0.92f + breathe * 0.10f
+                    scaleX = scale
+                    scaleY = scale
+                    alpha = 0.35f - breathe * 0.15f
+                }
+                .border(2.dp, page.foreground, CircleShape)
+        )
+        Box(
+            Modifier
+                .size(118.dp)
+                .graphicsLayer {
+                    val scale = 1.04f - breathe * 0.08f
+                    scaleX = scale
+                    scaleY = scale
+                    alpha = 0.22f + breathe * 0.12f
+                }
+                .border(2.dp, page.foreground, CircleShape)
+        )
+        // Floating icon disc.
+        Surface(
+            color = page.foreground,
+            shape = CircleShape,
+            shadowElevation = 14.dp,
+            modifier = Modifier.size(84.dp).graphicsLayer { translationY = float }
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    page.icon,
+                    contentDescription = null,
+                    tint = page.background,
+                    modifier = Modifier.size(40.dp)
+                )
+            }
+        }
+        // Orbiting dot.
+        Box(
+            Modifier
+                .size(14.dp)
+                .graphicsLayer {
+                    val angle = breathe * 6.28318f
+                    translationX = kotlin.math.cos(angle) * 74f
+                    translationY = kotlin.math.sin(angle) * 74f
+                }
+                .clip(CircleShape)
+                .background(
+                    if (page.background == CairnColors.green) Color.Black
+                    else CairnColors.green
+                )
+        )
+    }
+    Spacer(Modifier.height(18.dp))
+    CairnMark(
+        width = 54.dp,
+        stoneColor = page.foreground,
+        accentColor = if (page.background == CairnColors.green) Color.Black
+        else CairnColors.green
+    )
 }

@@ -1,6 +1,9 @@
 package com.cairn.app.telephony
 
+import android.Manifest
 import android.content.Context
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import android.graphics.BitmapFactory
 import android.media.MediaPlayer
 import android.net.Uri
@@ -9,17 +12,16 @@ import android.telecom.CallAudioState
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -39,9 +41,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.ChatBubble
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.CallMerge
@@ -52,7 +58,6 @@ import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material.icons.filled.SwapCalls
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Icon
@@ -79,7 +84,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -95,7 +99,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cairn.app.data.preferences.CairnPreferences
 import com.cairn.app.data.repository.ContactRepository
-import com.cairn.app.ui.components.CairnAvatar
 import com.cairn.app.ui.components.pressScale
 import com.cairn.app.ui.theme.CairnColors
 import com.cairn.app.worker.normalizeNumber
@@ -106,15 +109,18 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * Flagship in-call UI driven entirely by [CallManager].
- *
- * Full-bleed backdrop, in priority order: the contact's photo, the user's
- * call wallpaper (image or looping muted video), else an accent gradient
- * with a huge avatar. A vignette keeps the name (top) and the glass
- * button cluster (bottom quarter) readable over any backdrop. Robust
- * over fancy: every Telecom value may be null/transitional, corrupt
- * wallpaper media falls back to the gradient, and the screen finishes
- * itself when no live call remains.
+ * In-call UI (Infinix HOT 70 layout × iPhone backdrop, per Akinade):
+ * no avatar, no glowing icon. Full-bleed backdrop — contact photo,
+ * else user call wallpaper, else the custom avatar picture, else an
+ * elegant blue-grey/accent gradient — CLEAR in the upper portion with
+ * only the lower buttons zone frosted-blurred (gradient-masked blend,
+ * no hard line). Upper third:
+ * large name, number | SIM/carrier, timer/state, one real-state feature
+ * pill. Lower half: labelled icon grid (Record/Mute/Hold, Add-or-Swap/
+ * Clear Calling/More), then speaker | big red end circle | keypad.
+ * Incoming keeps the same backdrop with decline/answer circles.
+ * Robust over fancy: every Telecom value may be null/transitional and
+ * corrupt wallpaper media falls back to the gradient.
  */
 @Composable
 fun InCallScreen(
@@ -124,26 +130,24 @@ fun InCallScreen(
     onAddCall: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val calls by CallManager.calls.collectAsStateWithLifecycle()
     val audioState by CallManager.audioState.collectAsStateWithLifecycle()
     val primary = calls.firstOrNull { !it.isDisconnected } ?: calls.firstOrNull()
     val others = calls.filter { it !== primary && !it.isDisconnected }
 
     val accent = Color(prefs.accentColorArgb)
-    val onAccent = if (accent.luminance() > 0.45f) Color.Black else Color.White
 
-    // No call (ended, or launched from a stale notification): leave.
     LaunchedEffect(calls) {
         if (calls.isEmpty()) {
             delay(400)
             if (CallManager.calls.value.isEmpty()) onFinished()
         } else if (calls.all { it.isDisconnected }) {
-            delay(1_400) // let "Call ended" be seen
+            delay(1_400)
             if (!CallManager.hasLiveCalls()) onFinished()
         }
     }
 
-    // Resolve the caller against the Cairn archive; fall back gracefully.
     var contactName by remember { mutableStateOf<String?>(null) }
     var contactPhoto by remember { mutableStateOf<String?>(null) }
     var contactResolved by remember { mutableStateOf(false) }
@@ -162,7 +166,6 @@ fun InCallScreen(
         contactResolved = true
     }
 
-    // Call timer, ticking once a second while connected.
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val connectTime = primary?.connectTimeMillis ?: 0L
     LaunchedEffect(primary?.state, connectTime) {
@@ -173,7 +176,31 @@ fun InCallScreen(
     }
 
     var showKeypad by remember { mutableStateOf(false) }
+    var showMore by remember { mutableStateOf(false) }
     var dtmfDigits by remember { mutableStateOf("") }
+
+    // Manual recording; auto-record lives in CairnInCallService.
+    // RECORD_AUDIO is asked here, at the moment of need — never upfront.
+    val recordingState by CallRecorder.state.collectAsStateWithLifecycle()
+    var recordDenied by remember { mutableStateOf(false) }
+    val recordPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        recordDenied = if (granted) {
+            !CallRecorder.start(context, primary?.number, contactName ?: primary?.displayName)
+        } else {
+            true
+        }
+    }
+    fun toggleRecording() {
+        when {
+            recordingState.isRecording -> CallRecorder.stop()
+            CallRecorder.hasPermission(context) -> recordDenied = !CallRecorder.start(
+                context, primary?.number, contactName ?: primary?.displayName
+            )
+            else -> recordPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
 
     val isUnknown = contactResolved && contactName == null && primary?.displayName == null
     val displayName = when {
@@ -192,30 +219,43 @@ fun InCallScreen(
         else -> "Call"
     }
 
-    // SIM badge: match the call's Telecom account back to a SIM option.
+    // SIM/carrier for the "number | carrier" line (location only if known;
+    // Cairn has no location source, so SIM/carrier is the honest value).
     val simBadge = remember(primary?.accountHandleId) {
         val options = runCatching { SimSelection.options(context) }.getOrDefault(emptyList())
         val matched = primary?.accountHandleId?.let { id ->
             options.firstOrNull { it.handle?.id == id }
         }
-        when {
-            matched != null && options.size > 1 -> "${matched.label} • ${matched.carrier}"
-            matched != null && primary?.isDialing == true -> "${matched.label} • ${matched.carrier}"
-            else -> null
-        }
+        matched?.let { "${it.label} · ${it.carrier}" }
     }
+    val subtitle = listOfNotNull(
+        number?.takeIf { it.isNotBlank() && it != displayName },
+        simBadge ?: if (prefs.unknownIdentification && isUnknown &&
+            !number.isNullOrBlank()
+        ) "Not in your contacts" else null
+    ).joinToString("  |  ")
 
-    // ---- Backdrop ----
+    // ---- Blurred backdrop sources, in priority order ----
     val wallpaperFile = remember(prefs.callWallpaperPath) {
         CallWallpaper.fileFor(prefs.callWallpaperPath)
     }
     var videoFailed by remember(prefs.callWallpaperPath) { mutableStateOf(false) }
-
+    // Clear upper image + frosted lower copy. The frosted copy is decoded
+    // tiny (scaled full-screen it is already blurred on every API level;
+    // Modifier.blur adds more on API 31+) and masked in with a vertical
+    // gradient alpha so it blends into the clear image with no hard line.
     val contactBitmap by produceState<ImageBitmap?>(initialValue = null, contactPhoto) {
         value = null
         val uri = contactPhoto
         if (!uri.isNullOrBlank()) {
-            value = withContext(Dispatchers.IO) { decodeSampledUri(context, uri) }
+            value = withContext(Dispatchers.IO) { decodeSampledUri(context, uri, 1200) }
+        }
+    }
+    val contactFrosted by produceState<ImageBitmap?>(initialValue = null, contactPhoto) {
+        value = null
+        val uri = contactPhoto
+        if (!uri.isNullOrBlank()) {
+            value = withContext(Dispatchers.IO) { decodeSampledUri(context, uri, 96) }
         }
     }
     val wallpaperBitmap by produceState<ImageBitmap?>(
@@ -224,221 +264,198 @@ fun InCallScreen(
         value = null
         val file = wallpaperFile
         if (file != null && !prefs.callWallpaperIsVideo) {
-            value = withContext(Dispatchers.IO) { decodeSampledFile(file) }
+            value = withContext(Dispatchers.IO) { decodeSampledFile(file, 1200) }
         }
     }
-
-    val hasPhoto = contactBitmap != null
-    val showVideo = !hasPhoto && wallpaperFile != null &&
-        prefs.callWallpaperIsVideo && !videoFailed
-    val hasWallpaperImage = !hasPhoto && wallpaperBitmap != null
-    val hasImagery = hasPhoto || showVideo || hasWallpaperImage
-    // Light theme only recolours the no-imagery gradient variant; over a
-    // photo/wallpaper the cinematic dark treatment always wins.
-    val lightUi = prefs.themeMode == "light" && contactPhoto == null && wallpaperFile == null
-    val foreground = if (lightUi) Color.Black else Color.White
-    val foregroundMuted = foreground.copy(alpha = 0.78f)
-    val glass = if (lightUi) Color.White.copy(alpha = 0.55f) else Color.Black.copy(alpha = 0.38f)
-    val glassBorder = if (lightUi) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.20f)
-    val textShadow = if (hasImagery) {
-        Shadow(Color.Black.copy(alpha = 0.55f), Offset(0f, 2f), 14f)
-    } else null
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(if (lightUi) Color(0xFFF4F4F2) else Color.Black)
+    val wallpaperFrosted by produceState<ImageBitmap?>(
+        initialValue = null, wallpaperFile?.absolutePath, prefs.callWallpaperIsVideo
     ) {
-        // Backdrop layer.
+        value = null
+        val file = wallpaperFile
+        if (file != null && !prefs.callWallpaperIsVideo) {
+            value = withContext(Dispatchers.IO) { decodeSampledFile(file, 96) }
+        }
+    }
+    val customAvatarBitmap by produceState<ImageBitmap?>(
+        initialValue = null, prefs.avatarStyle, prefs.customAvatarPath
+    ) {
+        value = null
+        val path = prefs.customAvatarPath
+        if (prefs.avatarStyle == "custom" && !path.isNullOrBlank()) {
+            value = withContext(Dispatchers.IO) {
+                decodeSampledFile(File(path), 1200)
+            }
+        }
+    }
+    val customAvatarFrosted by produceState<ImageBitmap?>(
+        initialValue = null, prefs.avatarStyle, prefs.customAvatarPath
+    ) {
+        value = null
+        val path = prefs.customAvatarPath
+        if (prefs.avatarStyle == "custom" && !path.isNullOrBlank()) {
+            value = withContext(Dispatchers.IO) {
+                decodeSampledFile(File(path), 96)
+            }
+        }
+    }
+    val backdropBitmap = contactBitmap ?: wallpaperBitmap ?: customAvatarBitmap
+    val frostedBitmap = contactFrosted ?: wallpaperFrosted ?: customAvatarFrosted
+    val showVideo = contactBitmap == null && wallpaperFile != null &&
+        prefs.callWallpaperIsVideo && !videoFailed
+    val foreground = Color.White
+    val foregroundMuted = foreground.copy(alpha = 0.78f)
+    val textShadow = Shadow(Color.Black.copy(alpha = 0.35f), Offset(0f, 2f), 12f)
+
+    Box(Modifier.fillMaxSize().background(Color(0xFF2E4A5E))) {
         when {
-            hasPhoto -> Image(
-                bitmap = contactBitmap!!,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
             showVideo -> VideoWallpaper(
                 path = wallpaperFile!!.absolutePath,
                 onError = { videoFailed = true },
                 modifier = Modifier.fillMaxSize()
             )
-            hasWallpaperImage -> Image(
-                bitmap = wallpaperBitmap!!,
+            backdropBitmap != null -> Image(
+                bitmap = backdropBitmap,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
             else -> Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            if (lightUi) {
-                                listOf(
-                                    accent.copy(alpha = 0.35f),
-                                    Color(0xFFF4F4F2),
-                                    Color(0xFFF4F4F2)
-                                )
-                            } else {
-                                listOf(
-                                    accent.copy(alpha = 0.55f),
-                                    accent.copy(alpha = 0.16f),
-                                    Color.Black
-                                )
-                            }
-                        )
+                Modifier.fillMaxSize().background(
+                    Brush.linearGradient(
+                        colors = listOf(
+                            Color(0xFF2C526E),
+                            Color(0xFF4E7186),
+                            Color(0xFF71808A),
+                            Color(0xFF5C666E)
+                        ),
+                        start = Offset(0f, 0f),
+                        end = Offset(600f, 1400f)
                     )
+                )
             )
         }
-
-        // Vignette: darken top (name) and bottom (buttons), clear middle.
-        if (!lightUi) {
+        // Frosted lower layer (Truecaller-style): a blurred copy of the
+        // same image, gradient-masked in over the lower ~45% so the
+        // upper image stays clear and there is no hard line. With no
+        // image (gradient/video backdrop) a translucent frost tint with
+        // the same mask gives the same blend.
+        if (frostedBitmap != null && !showVideo) {
+            Image(
+                bitmap = frostedBitmap,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize().heavyBlur().frostedLowerMask()
+            )
+        } else {
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            0f to Color.Black.copy(alpha = 0.58f),
-                            0.30f to Color.Transparent,
-                            0.58f to Color.Transparent,
-                            1f to Color.Black.copy(alpha = 0.78f)
+                Modifier.fillMaxSize().frostedLowerMask().background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.16f),
+                            Color(0xFF8FA3B0).copy(alpha = 0.28f)
                         )
                     )
+                )
             )
         }
+        // Slight darkening over the frosted zone + accent wash, for
+        // button legibility; fades in with the frost, no hard line.
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    0f to accent.copy(alpha = 0.10f),
+                    0.45f to Color.Transparent,
+                    0.72f to Color.Black.copy(alpha = 0.22f),
+                    1f to Color.Black.copy(alpha = 0.45f)
+                )
+            )
+        )
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 24.dp),
+                .padding(horizontal = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Spacer(Modifier.height(30.dp))
-
-            // State pill.
-            Surface(color = glass, shape = CircleShape, border = borderStroke(glassBorder)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(9.dp)
-                            .clip(CircleShape)
-                            .background(
-                                when {
-                                    primary?.isRinging == true -> accent
-                                    primary?.isDisconnected == true -> CairnColors.danger
-                                    else -> accent
-                                }
-                            )
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        stateLabel,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = foreground,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(18.dp))
+            // Upper third: name / number|carrier / timer / feature pill.
+            Spacer(Modifier.height(72.dp))
             Text(
                 displayName,
                 style = MaterialTheme.typography.displayMedium.copy(shadow = textShadow),
                 color = foreground,
-                fontWeight = FontWeight.ExtraBold,
+                fontWeight = FontWeight.Normal,
                 textAlign = TextAlign.Center,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
-            if (!number.isNullOrBlank() && number != displayName) {
-                Spacer(Modifier.height(6.dp))
+            if (subtitle.isNotBlank()) {
+                Spacer(Modifier.height(8.dp))
                 Text(
-                    number,
+                    subtitle,
                     style = MaterialTheme.typography.titleMedium.copy(shadow = textShadow),
                     color = foregroundMuted,
+                    textAlign = TextAlign.Center,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                stateLabel,
+                style = MaterialTheme.typography.titleMedium.copy(shadow = textShadow),
+                color = foreground,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center
+            )
 
-            // SIM / unknown-caller chips.
-            if (simBadge != null || (prefs.unknownIdentification && isUnknown && !number.isNullOrBlank())) {
-                Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (simBadge != null) {
-                        Surface(color = glass, shape = CircleShape, border = borderStroke(glassBorder)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                            ) {
-                                Icon(
-                                    Icons.Filled.SimCard,
-                                    contentDescription = null,
-                                    tint = accent,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    simBadge,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = foreground,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                    if (prefs.unknownIdentification && isUnknown && !number.isNullOrBlank()) {
-                        Surface(color = glass, shape = CircleShape, border = borderStroke(glassBorder)) {
-                            Text(
-                                "Not in your contacts",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = foreground,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                            )
-                        }
-                    }
-                }
+            // Feature pill: real state only (recording / clear calling /
+            // SIM), never a fake translator.
+            val featureText = when {
+                recordingState.isRecording -> "Recording " + formatElapsed(
+                    nowMillis - recordingState.startedAtMillis
+                )
+                recordDenied -> "Recording needs microphone permission"
+                prefs.noiseSuppression && primary?.isActive == true -> "Clear Calling on"
+                simBadge != null -> simBadge
+                else -> null
             }
-
-            // Centre: pulsing rings while ringing/dialing, huge avatar
-            // when there is no photo to fill the screen.
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                contentAlignment = Alignment.Center
-            ) {
-                val pulsing = primary?.isRinging == true || primary?.isDialing == true
-                if (pulsing) PulsingRings(accent = accent)
-                if (!hasPhoto) {
-                    CairnAvatar(
-                        name = displayName,
-                        photoUri = null,
-                        size = if (hasImagery) 124.dp else 172.dp,
-                        modifier = Modifier.border(
-                            width = 3.dp,
-                            color = if (hasImagery) Color.White.copy(alpha = 0.65f)
-                            else accent.copy(alpha = 0.7f),
-                            shape = CircleShape
+            if (featureText != null) {
+                Spacer(Modifier.height(22.dp))
+                Surface(
+                    color = Color.White.copy(alpha = 0.10f),
+                    shape = CircleShape,
+                    border = borderStroke(Color.White.copy(alpha = 0.35f))
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
+                    ) {
+                        Icon(
+                            Icons.Filled.AutoAwesome,
+                            contentDescription = null,
+                            tint = foreground,
+                            modifier = Modifier.size(17.dp)
                         )
-                    )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            featureText,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = foreground
+                        )
+                    }
                 }
             }
+
+            Spacer(Modifier.weight(1f))
 
             if (others.isNotEmpty()) {
                 others.forEach { other ->
-                    OtherCallRow(other, glass, glassBorder, foreground, foregroundMuted, accent)
+                    OtherCallRow(other, foreground, foregroundMuted, accent)
                     Spacer(Modifier.height(8.dp))
                 }
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(10.dp))
             }
 
             AnimatedVisibility(
@@ -458,7 +475,7 @@ fun InCallScreen(
                         Spacer(Modifier.height(8.dp))
                     }
                     DtmfPad(
-                        glass = glass,
+                        glass = Color.White.copy(alpha = 0.14f),
                         foreground = foreground,
                         onDigit = { digit ->
                             dtmfDigits += digit
@@ -466,185 +483,379 @@ fun InCallScreen(
                         },
                         onDigitReleased = { primary?.let { CallManager.stopDtmf(it.call) } }
                     )
-                    Spacer(Modifier.height(16.dp))
+                    Spacer(Modifier.height(18.dp))
                 }
             }
 
-            // ---- Bottom-quarter glass cluster: every action lives here ----
             when {
                 primary != null && primary.isRinging -> {
-                    Surface(
-                        color = glass,
-                        shape = RoundedCornerShape(40.dp),
-                        border = borderStroke(glassBorder),
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 26.dp)
+                    // Incoming: message (real SMS) + decline/answer circles.
+                    if (!number.isNullOrBlank()) {
+                        GridAction(
+                            icon = Icons.Filled.ChatBubble,
+                            label = "Message",
+                            active = false,
+                            activeColor = accent,
+                            foreground = foreground
+                        ) { CallActions.sendMessage(context, number) }
+                        Spacer(Modifier.height(26.dp))
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().padding(bottom = 30.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.padding(16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            CallPillButton(
-                                icon = Icons.Filled.CallEnd, label = "Decline",
-                                containerColor = CairnColors.danger, contentColor = Color.White,
-                                modifier = Modifier.weight(1f)
-                            ) { CallManager.declineOrEnd(primary.call) }
-                            CallPillButton(
-                                icon = Icons.Filled.Call, label = "Answer",
-                                containerColor = accent, contentColor = onAccent,
-                                modifier = Modifier.weight(1f)
-                            ) { CallManager.answer(primary.call) }
-                        }
+                        BigCallCircle(
+                            icon = Icons.Filled.CallEnd, label = "Decline",
+                            containerColor = CairnColors.danger, contentColor = Color.White
+                        ) { CallManager.declineOrEnd(primary.call) }
+                        BigCallCircle(
+                            icon = Icons.Filled.Call, label = "Answer",
+                            containerColor = CairnColors.green, contentColor = Color.Black
+                        ) { CallManager.answer(primary.call) }
                     }
                 }
                 primary != null && !primary.isDisconnected -> {
                     val muted = audioState?.isMuted == true
                     val route = audioState?.route ?: CallAudioState.ROUTE_EARPIECE
                     val routeLabel = CallManager.audioRouteLabel(route)
-                    Surface(
-                        color = glass,
-                        shape = RoundedCornerShape(40.dp),
-                        border = borderStroke(glassBorder),
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 26.dp)
+                    // Row 1: Record / Mute / Hold
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly
                     ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 18.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
+                        GridAction(
+                            icon = Icons.Filled.GraphicEq,
+                            label = if (recordingState.isRecording) {
+                                formatElapsed(nowMillis - recordingState.startedAtMillis)
+                            } else {
+                                "Record"
+                            },
+                            active = recordingState.isRecording,
+                            activeColor = CairnColors.danger,
+                            foreground = foreground,
+                            onClick = ::toggleRecording
+                        )
+                        GridAction(
+                            icon = if (muted) Icons.Filled.MicOff else Icons.Filled.Mic,
+                            label = if (muted) "Unmute" else "Mute",
+                            active = muted,
+                            activeColor = accent,
+                            foreground = foreground
+                        ) { CallManager.toggleMuted() }
+                        GridAction(
+                            icon = if (primary.isOnHold) Icons.Filled.PlayArrow
+                            else Icons.Filled.Pause,
+                            label = if (primary.isOnHold) "Resume" else "Hold",
+                            active = primary.isOnHold,
+                            activeColor = accent,
+                            foreground = foreground
+                        ) { CallManager.toggleHold(primary) }
+                    }
+                    Spacer(Modifier.height(30.dp))
+                    // Row 2: Swap-or-Add / Clear Calling / More
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        if (primary.canSwap || others.isNotEmpty()) {
+                            GridAction(
+                                icon = Icons.Filled.SwapCalls,
+                                label = "Swap",
+                                active = false,
+                                activeColor = accent,
+                                foreground = foreground
+                            ) {
+                                if (primary.canSwap) {
+                                    CallManager.swap(primary)
+                                } else {
+                                    others.firstOrNull()?.let { other ->
+                                        if (other.isOnHold) CallManager.unhold(other.call)
+                                        else if (primary.isActive) {
+                                            CallManager.hold(primary.call)
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            GridAction(
+                                icon = Icons.Filled.PersonAdd,
+                                label = "Add call",
+                                active = false,
+                                activeColor = accent,
+                                foreground = foreground,
+                                onClick = onAddCall
+                            )
+                        }
+                        GridAction(
+                            icon = Icons.Filled.AutoAwesome,
+                            label = "Clear Calling",
+                            active = prefs.noiseSuppression,
+                            activeColor = Color(0xFF4DA3FF),
+                            foreground = foreground
                         ) {
+                            // Honest toggle of the noise-suppression
+                            // preference; the chipset/carrier does the
+                            // actual processing (see Call Settings).
+                            scope.launch {
+                                runCatching {
+                                    com.cairn.app.data.preferences
+                                        .PreferencesRepository(context.applicationContext)
+                                        .setNoiseSuppression(!prefs.noiseSuppression)
+                                }
+                            }
+                        }
+                        GridAction(
+                            icon = if (showMore) Icons.Filled.ExpandLess
+                            else Icons.Filled.ExpandMore,
+                            label = "More",
+                            active = showMore,
+                            activeColor = accent,
+                            foreground = foreground
+                        ) { showMore = !showMore }
+                    }
+                    AnimatedVisibility(
+                        visible = showMore,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        Column {
+                            Spacer(Modifier.height(30.dp))
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceEvenly
                             ) {
-                                GlassAction(
-                                    icon = if (muted) Icons.Filled.MicOff else Icons.Filled.Mic,
-                                    label = if (muted) "Unmute" else "Mute",
-                                    active = muted,
-                                    accent = accent, onAccent = onAccent, foreground = foreground
-                                ) { CallManager.toggleMuted() }
-                                GlassAction(
+                                GridAction(
                                     icon = when (route) {
-                                        CallAudioState.ROUTE_BLUETOOTH -> Icons.Filled.Bluetooth
-                                        CallAudioState.ROUTE_WIRED_HEADSET -> Icons.Filled.Headset
+                                        CallAudioState.ROUTE_BLUETOOTH ->
+                                            Icons.Filled.Bluetooth
+                                        CallAudioState.ROUTE_WIRED_HEADSET ->
+                                            Icons.Filled.Headset
                                         else -> Icons.Filled.VolumeUp
                                     },
                                     label = routeLabel,
                                     active = route == CallAudioState.ROUTE_SPEAKER ||
                                         route == CallAudioState.ROUTE_BLUETOOTH,
-                                    accent = accent, onAccent = onAccent, foreground = foreground
+                                    activeColor = accent,
+                                    foreground = foreground
                                 ) { CallManager.cycleAudioRoute() }
-                                GlassAction(
-                                    icon = Icons.Filled.Dialpad,
-                                    label = "Keypad",
-                                    active = showKeypad,
-                                    accent = accent, onAccent = onAccent, foreground = foreground
-                                ) { showKeypad = !showKeypad }
-                                GlassAction(
-                                    icon = if (primary.isOnHold) Icons.Filled.PlayArrow
-                                    else Icons.Filled.Pause,
-                                    label = if (primary.isOnHold) "Resume" else "Hold",
-                                    active = primary.isOnHold,
-                                    accent = accent, onAccent = onAccent, foreground = foreground
-                                ) { CallManager.toggleHold(primary) }
-                            }
-                            Spacer(Modifier.height(14.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceEvenly
-                            ) {
-                                GlassAction(
-                                    icon = Icons.Filled.PersonAdd,
-                                    label = "Add call",
-                                    active = false,
-                                    accent = accent, onAccent = onAccent, foreground = foreground,
-                                    onClick = onAddCall
-                                )
-                                if (primary.canSwap || others.isNotEmpty()) {
-                                    GlassAction(
-                                        icon = Icons.Filled.SwapCalls,
-                                        label = "Swap",
-                                        active = false,
-                                        accent = accent, onAccent = onAccent, foreground = foreground
-                                    ) {
-                                        if (primary.canSwap) CallManager.swap(primary)
-                                        else others.firstOrNull()?.let { other ->
-                                            // No conference swap: hold current, resume other.
-                                            if (other.isOnHold) CallManager.unhold(other.call)
-                                            else if (primary.isActive) CallManager.hold(primary.call)
-                                        }
-                                    }
-                                }
                                 if (primary.canMerge || primary.conferenceableCount > 0) {
-                                    GlassAction(
+                                    GridAction(
                                         icon = Icons.Filled.CallMerge,
                                         label = "Merge",
                                         active = false,
-                                        accent = accent, onAccent = onAccent, foreground = foreground
+                                        activeColor = accent,
+                                        foreground = foreground
                                     ) { CallManager.merge(primary) }
                                 }
+                                if (primary.canSwap || others.isNotEmpty()) {
+                                    GridAction(
+                                        icon = Icons.Filled.PersonAdd,
+                                        label = "Add call",
+                                        active = false,
+                                        activeColor = accent,
+                                        foreground = foreground,
+                                        onClick = onAddCall
+                                    )
+                                }
+                                if (!number.isNullOrBlank() &&
+                                    prefs.whatsappEnhancement &&
+                                    CallActions.isWhatsAppInstalled(context)
+                                ) {
+                                    GridAction(
+                                        icon = Icons.Filled.ChatBubble,
+                                        label = "WhatsApp",
+                                        active = false,
+                                        activeColor = accent,
+                                        foreground = foreground
+                                    ) { CallActions.openWhatsApp(context, number) }
+                                }
                             }
-                            Spacer(Modifier.height(18.dp))
-                            CallPillButton(
-                                icon = Icons.Filled.CallEnd, label = "End",
-                                containerColor = CairnColors.danger, contentColor = Color.White,
-                                modifier = Modifier.fillMaxWidth()
-                            ) { CallManager.declineOrEnd(primary.call) }
                         }
+                    }
+                    Spacer(Modifier.height(34.dp))
+                    // Bottom: speaker | big red end circle | keypad
+                    Row(
+                        Modifier.fillMaxWidth().padding(bottom = 26.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        BottomIconAction(
+                            icon = Icons.Filled.VolumeUp,
+                            label = if (route == CallAudioState.ROUTE_SPEAKER) {
+                                "Speaker on"
+                            } else {
+                                "Speaker"
+                            },
+                            active = route == CallAudioState.ROUTE_SPEAKER,
+                            activeColor = accent,
+                            foreground = foreground
+                        ) {
+                            CallManager.setAudioRoute(
+                                if (route == CallAudioState.ROUTE_SPEAKER) {
+                                    CallAudioState.ROUTE_EARPIECE
+                                } else {
+                                    CallAudioState.ROUTE_SPEAKER
+                                }
+                            )
+                        }
+                        BigCallCircle(
+                            icon = Icons.Filled.CallEnd, label = "End call",
+                            containerColor = CairnColors.danger, contentColor = Color.White
+                        ) { CallManager.declineOrEnd(primary.call) }
+                        BottomIconAction(
+                            icon = Icons.Filled.Dialpad,
+                            label = "Keypad",
+                            active = showKeypad,
+                            activeColor = accent,
+                            foreground = foreground
+                        ) { showKeypad = !showKeypad }
                     }
                 }
                 else -> {
-                    Surface(
-                        color = glass,
-                        shape = RoundedCornerShape(40.dp),
-                        border = borderStroke(glassBorder),
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 26.dp)
-                    ) {
-                        Text(
-                            stateLabel,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = foreground,
-                            fontWeight = FontWeight.Bold,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(vertical = 22.dp)
-                        )
-                    }
+                    Text(
+                        stateLabel,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = foreground,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(bottom = 40.dp)
+                    )
                 }
             }
         }
     }
 }
 
-private fun borderStroke(color: Color) =
-    androidx.compose.foundation.BorderStroke(1.dp, color)
+/** Heavy blur on API 31+; below that the tiny decode already blurs. */
+private fun Modifier.frostedLowerMask(): Modifier = this
+    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    .drawWithContent {
+        drawContent()
+        // Alpha mask: invisible above ~52% height, fully frosted by
+        // ~74%, smooth gradient blend between (no hard line).
+        drawRect(
+            brush = Brush.verticalGradient(
+                0.52f to Color.Transparent,
+                0.74f to Color.Black,
+                1f to Color.Black
+            ),
+            blendMode = BlendMode.DstIn
+        )
+    }
 
-/** Expanding accent rings behind the avatar while ringing / dialing. */
+private fun Modifier.heavyBlur(): Modifier =
+    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+        this.blur(56.dp)
+    } else {
+        this
+    }
+
+/** Labelled grid control: icon + label, no circle (reference layout). */
 @Composable
-private fun PulsingRings(accent: Color) {
-    val transition = rememberInfiniteTransition(label = "callPulse")
-    val progress by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1_900, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "callPulseProgress"
-    )
-    Box(contentAlignment = Alignment.Center) {
-        repeat(3) { index ->
-            val phase = (progress + index / 3f) % 1f
-            Box(
-                modifier = Modifier
-                    .size(210.dp)
-                    .graphicsLayer {
-                        val scale = 0.62f + phase * 0.85f
-                        scaleX = scale
-                        scaleY = scale
-                        alpha = (1f - phase) * 0.55f
-                    }
-                    .border(2.dp, accent, CircleShape)
-            )
-        }
+private fun GridAction(
+    icon: ImageVector,
+    label: String,
+    active: Boolean,
+    activeColor: Color,
+    foreground: Color,
+    onClick: () -> Unit
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val haptics = LocalHapticFeedback.current
+    val tint = if (active) activeColor else foreground
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.width(92.dp).pressScale(interaction)
+            .clickable(interactionSource = interaction, indication = null) {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                onClick()
+            }
+            .padding(vertical = 4.dp)
+    ) {
+        Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(30.dp))
+        Spacer(Modifier.height(9.dp))
+        Text(
+            label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = tint,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
+
+/** Bottom-row plain icon action (speaker / keypad). */
+@Composable
+private fun BottomIconAction(
+    icon: ImageVector,
+    label: String,
+    active: Boolean,
+    activeColor: Color,
+    foreground: Color,
+    onClick: () -> Unit
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val haptics = LocalHapticFeedback.current
+    Box(
+        Modifier.size(64.dp).pressScale(interaction)
+            .clickable(interactionSource = interaction, indication = null) {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                onClick()
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            icon,
+            contentDescription = label,
+            tint = if (active) activeColor else foreground,
+            modifier = Modifier.size(30.dp)
+        )
+    }
+}
+
+/** Large answer/decline/end circle with label beneath. */
+@Composable
+private fun BigCallCircle(
+    icon: ImageVector,
+    label: String,
+    containerColor: Color,
+    contentColor: Color,
+    onClick: () -> Unit
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val haptics = LocalHapticFeedback.current
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Surface(
+            color = containerColor,
+            shape = CircleShape,
+            shadowElevation = 10.dp,
+            modifier = Modifier.size(76.dp).pressScale(interaction)
+                .clickable(interactionSource = interaction, indication = null) {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onClick()
+                }
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    icon,
+                    contentDescription = label,
+                    tint = contentColor,
+                    modifier = Modifier.size(34.dp)
+                )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = Color.White
+        )
+    }
+}
+
+private fun borderStroke(color: Color) =
+    androidx.compose.foundation.BorderStroke(1.dp, color)
 
 /**
  * Looping, muted call-wallpaper video. Any failure (missing/corrupt file,
@@ -704,7 +915,9 @@ private fun VideoWallpaper(path: String, onError: () -> Unit, modifier: Modifier
 }
 
 /** Decode a content Uri sampled to a screen-sized bitmap; null on failure. */
-private fun decodeSampledUri(context: Context, uriString: String): ImageBitmap? =
+private fun decodeSampledUri(
+    context: Context, uriString: String, maxDimension: Int = 1600
+): ImageBitmap? =
     runCatching {
         val uri = Uri.parse(uriString)
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -719,12 +932,12 @@ private fun decodeSampledUri(context: Context, uriString: String): ImageBitmap? 
         }
     }.getOrNull()
 
-private fun decodeSampledFile(file: File): ImageBitmap? =
+private fun decodeSampledFile(file: File, maxDimension: Int = 1600): ImageBitmap? =
     runCatching {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, bounds)
         val opts = BitmapFactory.Options().apply {
-            inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight)
+            inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, maxDimension)
         }
         BitmapFactory.decodeFile(file.absolutePath, opts)?.asImageBitmap()
     }.getOrNull()
@@ -736,77 +949,22 @@ private fun sampleSize(width: Int, height: Int, maxDimension: Int = 1600): Int {
 }
 
 @Composable
-private fun GlassAction(
-    icon: ImageVector,
-    label: String,
-    active: Boolean,
-    accent: Color,
-    onAccent: Color,
-    foreground: Color,
-    onClick: () -> Unit
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val haptics = LocalHapticFeedback.current
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.width(74.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(60.dp)
-                .pressScale(interaction)
-                .clip(CircleShape)
-                .background(
-                    if (active) accent
-                    else foreground.copy(alpha = 0.16f)
-                )
-                .border(1.dp, foreground.copy(alpha = 0.22f), CircleShape)
-                .clickable(interactionSource = interaction, indication = null) {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onClick()
-                },
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                icon,
-                contentDescription = label,
-                tint = if (active) onAccent else foreground,
-                modifier = Modifier.size(26.dp)
-            )
-        }
-        Spacer(Modifier.height(6.dp))
-        Text(
-            label,
-            style = MaterialTheme.typography.labelMedium,
-            color = foreground,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
-@Composable
 private fun OtherCallRow(
     other: CallManager.CallSnapshot,
-    glass: Color,
-    glassBorder: Color,
     foreground: Color,
     foregroundMuted: Color,
     accent: Color
 ) {
     Surface(
-        color = glass,
+        color = Color.White.copy(alpha = 0.12f),
         shape = CircleShape,
-        border = borderStroke(glassBorder),
+        border = borderStroke(Color.White.copy(alpha = 0.30f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
         ) {
-            CairnAvatar(name = other.displayName ?: other.number, size = 40.dp)
-            Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(
                     other.displayName ?: other.number ?: "Unknown caller",
@@ -865,44 +1023,6 @@ private fun OtherCallRow(
 }
 
 @Composable
-private fun CallPillButton(
-    icon: ImageVector,
-    label: String,
-    containerColor: Color,
-    contentColor: Color,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val haptics = LocalHapticFeedback.current
-    Surface(
-        color = containerColor,
-        shape = CircleShape,
-        modifier = modifier
-            .pressScale(interaction)
-            .clickable(interactionSource = interaction, indication = null) {
-                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                onClick()
-            }
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-            modifier = Modifier.padding(horizontal = 28.dp, vertical = 19.dp)
-        ) {
-            Icon(icon, contentDescription = label, tint = contentColor, modifier = Modifier.size(27.dp))
-            Spacer(Modifier.width(10.dp))
-            Text(
-                label,
-                color = contentColor,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.ExtraBold
-            )
-        }
-    }
-}
-
-@Composable
 private fun DtmfPad(
     glass: Color,
     foreground: Color,
@@ -955,5 +1075,5 @@ private fun formatElapsed(elapsedMillis: Long): String {
     val h = totalSeconds / 3_600
     val m = (totalSeconds % 3_600) / 60
     val s = totalSeconds % 60
-    return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
+    return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
 }

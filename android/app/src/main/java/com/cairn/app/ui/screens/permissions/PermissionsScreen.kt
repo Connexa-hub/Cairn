@@ -14,8 +14,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -27,6 +29,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material3.Icon
@@ -51,6 +54,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.cairn.app.telephony.CallActions
 import com.cairn.app.ui.components.CairnHeader
 import com.cairn.app.ui.components.PillButton
 import com.cairn.app.ui.theme.CairnColors
@@ -65,25 +69,24 @@ private data class PermissionInfo(
 )
 
 /**
- * Requests the runtime permissions Cairn needs via the system permission
- * dialog: READ_CONTACTS, READ_CALL_LOG, READ_PHONE_STATE (the archive),
- * CALL_PHONE (placing calls from the dialer / call buttons) and, on
- * Android 13+, POST_NOTIFICATIONS (incoming-call notifications when Cairn
- * is the default phone app). Used both in the first-run flow (after
- * onboarding) and as a re-entry point from Settings.
+ * Role-first permissions (v1.4.0). Step 1 is making Cairn the default
+ * phone app — the dialer role is what Android actually gates call-log
+ * access and in-call UI behind, and asking for a pile of runtime
+ * permissions before it (the old flow) is what made sideloaded builds hit
+ * Android's "restricted settings" wall. Step 2 asks only for the runtime
+ * permissions still missing (READ_CONTACTS, READ_CALL_LOG,
+ * READ_PHONE_STATE, CALL_PHONE, POST_NOTIFICATIONS on 13+); in first run,
+ * if the role was declined, READ_CALL_LOG is deferred rather than prompted
+ * pre-default (the Home banner keeps offering the role).
  *
- * The user can proceed even if they deny some/all permissions — Cairn
- * degrades gracefully (an empty archive, filled in only from what's granted;
- * calls fall back to the system dialer) rather than blocking access to the
- * app. Either way, [ArchiveSync] is kicked off so whatever access exists is
- * imported right away; the workers handle missing permissions themselves.
- *
- * Becoming the default phone app is a separate system step (not a runtime
- * permission) and is deliberately not forced here — it can be done later
- * from Home or Settings → Phone app.
+ * Nothing here blocks core use: Continue / Not now always proceed, and
+ * [ArchiveSync] runs either way with whatever access exists.
  */
 @Composable
-fun PermissionsScreen(onGranted: () -> Unit) {
+fun PermissionsScreen(
+    onGranted: () -> Unit,
+    firstRun: Boolean = false
+) {
     val context = LocalContext.current
     var finished by remember { mutableStateOf(false) }
 
@@ -138,14 +141,22 @@ fun PermissionsScreen(onGranted: () -> Unit) {
             }
         }
     }
-    val permissions = remember(infos) { infos.map { it.permission }.toTypedArray() }
+    val permissions = remember(infos) { infos.map { it.permission } }
 
     var granted by remember { mutableStateOf<Set<String>>(emptySet()) }
-    fun refreshGranted() {
+    var isDefaultDialer by remember {
+        mutableStateOf(CallActions.isDefaultDialer(context))
+    }
+    fun refresh() {
         granted = permissions.filter {
             ContextCompat.checkSelfPermission(context, it) ==
                 PackageManager.PERMISSION_GRANTED
         }.toSet()
+        isDefaultDialer = CallActions.isDefaultDialer(context)
+    }
+    fun allGranted(): Boolean = permissions.all {
+        ContextCompat.checkSelfPermission(context, it) ==
+            PackageManager.PERMISSION_GRANTED
     }
 
     fun finish() {
@@ -155,12 +166,38 @@ fun PermissionsScreen(onGranted: () -> Unit) {
         onGranted()
     }
 
+    // Step 1: the default-dialer role.
+    val roleLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        refresh()
+        if (isDefaultDialer) {
+            // The role can unlock call-log access: archive right away, and
+            // if nothing else is missing we're done here.
+            ArchiveSync.enqueueSyncNow(context)
+            if (allGranted()) finish()
+        }
+    }
+
+    // Step 2: only the permissions still missing.
     val launcher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) {
-        // Whatever was granted (possibly nothing) — sync with what's available.
-        refreshGranted()
+        refresh()
         finish()
+    }
+
+    fun continueWithMissing() {
+        refresh()
+        var missing = permissions.filter { it !in granted }
+        if (firstRun && !isDefaultDialer) {
+            // Don't prompt for the call log before Cairn is the phone app;
+            // it is deferred until the role is granted (Home banner /
+            // Settings keep offering it). Everything else still asks.
+            missing = missing - Manifest.permission.READ_CALL_LOG
+        }
+        if (missing.isEmpty()) finish()
+        else launcher.launch(missing.toTypedArray())
     }
 
     // Refresh the status pills whenever we come back to the foreground
@@ -168,41 +205,119 @@ fun PermissionsScreen(onGranted: () -> Unit) {
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) refreshGranted()
+            if (event == Lifecycle.Event.ON_RESUME) refresh()
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Already granted (e.g. re-entering from Settings): don't force the
-    // dialog again, just sync and move on.
+    // Already fully set up (re-entering from Settings, or first run with
+    // the role already held): don't force any dialog, just sync and go.
     LaunchedEffect(Unit) {
-        refreshGranted()
-        if (permissions.all {
-                ContextCompat.checkSelfPermission(context, it) ==
-                    PackageManager.PERMISSION_GRANTED
-            }
-        ) {
-            finish()
-        }
+        refresh()
+        if (allGranted() && (!firstRun || isDefaultDialer)) finish()
     }
 
     Column(
         Modifier
             .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 20.dp)
     ) {
         CairnHeader(
             title = "Permissions",
-            subtitle = "A few switches and Cairn can do its job. " +
+            subtitle = "Two quick steps and Cairn can do its job. " +
                 "Everything stays on this device, encrypted."
         )
         Spacer(Modifier.height(22.dp))
 
+        // ---- Step 1: default phone app ----
+        StepLabel("Step 1 · Phone app")
+        Spacer(Modifier.height(10.dp))
+        Surface(
+            color = MaterialTheme.colorScheme.primaryContainer,
+            shape = RoundedCornerShape(28.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(Modifier.padding(18.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Surface(color = CairnColors.green, shape = CircleShape) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.size(54.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Dialpad,
+                                contentDescription = null,
+                                tint = Color.Black,
+                                modifier = Modifier.size(27.dp)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "Make Cairn your phone app",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                        Text(
+                            if (isDefaultDialer) {
+                                "Cairn is your default phone app — calls open here."
+                            } else {
+                                "Android gives the default phone app the " +
+                                    "call access Cairn needs. This comes " +
+                                    "first, before any permission prompts."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                                .copy(alpha = 0.75f)
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    StatusPill(isDefaultDialer)
+                }
+                if (!isDefaultDialer) {
+                    Spacer(Modifier.height(16.dp))
+                    PillButton(
+                        text = "Make Cairn your phone app",
+                        icon = Icons.Default.Call,
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            CallActions.requestDefaultDialerIntent(context)
+                                ?.let { intent ->
+                                    runCatching { roleLauncher.launch(intent) }
+                                        .onFailure {
+                                            runCatching { context.startActivity(intent) }
+                                        }
+                                }
+                        }
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "You can switch back anytime in your device settings, " +
+                            "or do this later from Home or Settings → Phone app.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                            .copy(alpha = 0.75f)
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(24.dp))
+
+        // ---- Step 2: runtime permissions ----
+        StepLabel("Step 2 · Access")
+        Spacer(Modifier.height(10.dp))
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             infos.forEach { info ->
                 val isGranted = info.permission in granted
+                val deferred = firstRun && !isDefaultDialer &&
+                    info.permission == Manifest.permission.READ_CALL_LOG && !isGranted
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceVariant,
                     shape = RoundedCornerShape(28.dp),
@@ -230,63 +345,29 @@ fun PermissionsScreen(onGranted: () -> Unit) {
                             Text(
                                 info.title,
                                 style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                info.body,
+                                if (deferred) {
+                                    info.body + " — asked after Cairn is " +
+                                        "your phone app"
+                                } else {
+                                    info.body
+                                },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         Spacer(Modifier.width(10.dp))
-                        StatusPill(isGranted)
+                        StatusPill(isGranted, deferred = deferred)
                     }
                 }
             }
         }
 
         Spacer(Modifier.height(16.dp))
-        Surface(
-            color = MaterialTheme.colorScheme.primaryContainer,
-            shape = RoundedCornerShape(28.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(18.dp)
-            ) {
-                Surface(color = CairnColors.green, shape = CircleShape) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.size(54.dp)
-                    ) {
-                        Icon(
-                            Icons.Default.Dialpad,
-                            contentDescription = null,
-                            tint = Color.Black,
-                            modifier = Modifier.size(27.dp)
-                        )
-                    }
-                }
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        "Default phone app — later is fine",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                    Text(
-                        "Making Cairn your default phone app is a separate " +
-                            "system step. Skip it for now and do it anytime " +
-                            "from Home or Settings → Phone app.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                            .copy(alpha = 0.75f)
-                    )
-                }
-            }
-        }
+        RestrictedSettingsGuide()
 
         Spacer(Modifier.height(16.dp))
         Text(
@@ -299,7 +380,7 @@ fun PermissionsScreen(onGranted: () -> Unit) {
         PillButton(
             text = "Continue",
             modifier = Modifier.fillMaxWidth(),
-            onClick = { launcher.launch(permissions) }
+            onClick = ::continueWithMissing
         )
         Spacer(Modifier.height(10.dp))
         Box(
@@ -309,12 +390,8 @@ fun PermissionsScreen(onGranted: () -> Unit) {
             Surface(
                 color = MaterialTheme.colorScheme.surfaceVariant,
                 shape = CircleShape,
-                modifier = Modifier.clickable {
-                    if (!finished) {
-                        finished = true
-                        onGranted()
-                    }
-                }
+                // "Not now" still syncs with whatever access exists.
+                modifier = Modifier.clickable { finish() }
             ) {
                 Text(
                     "Not now",
@@ -329,7 +406,72 @@ fun PermissionsScreen(onGranted: () -> Unit) {
 }
 
 @Composable
-private fun StatusPill(granted: Boolean) {
+private fun StepLabel(text: String) {
+    Text(
+        text.uppercase(),
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.primary
+    )
+}
+
+/**
+ * Honest explanation of Android's restricted-settings behaviour for
+ * sideloaded builds. Only relevant if Android actually shows it; never a
+ * blocker for core use.
+ */
+@Composable
+private fun RestrictedSettingsGuide() {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = RoundedCornerShape(28.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(18.dp)
+        ) {
+            Surface(color = CairnColors.amber, shape = CircleShape) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.size(54.dp)
+                ) {
+                    Icon(
+                        Icons.Default.Info,
+                        contentDescription = null,
+                        tint = Color.Black,
+                        modifier = Modifier.size(27.dp)
+                    )
+                }
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "Seeing “restricted settings”?",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "That is Android being careful with apps installed " +
+                        "outside the Play Store — test builds like this one. " +
+                        "Apps installed from Play (Truecaller, for example) " +
+                        "don't hit it, and neither will Cairn once it's on Play.\n\n" +
+                        "Only if Android shows it for a permission you want " +
+                        "to grant: open Settings → Apps → Cairn → ⋮ (top " +
+                        "right) → “Allow restricted settings”, confirm, then " +
+                        "come back here.\n\n" +
+                        "It never blocks using Cairn: skip anything you're " +
+                        "unsure about and grant it later.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatusPill(granted: Boolean, deferred: Boolean = false) {
     Surface(
         color = if (granted) CairnColors.green
         else MaterialTheme.colorScheme.surfaceContainerHighest,
@@ -349,7 +491,11 @@ private fun StatusPill(granted: Boolean) {
                 Spacer(Modifier.width(4.dp))
             }
             Text(
-                if (granted) "Granted" else "Needed",
+                when {
+                    granted -> "Granted"
+                    deferred -> "Later"
+                    else -> "Needed"
+                },
                 style = MaterialTheme.typography.labelMedium,
                 color = if (granted) Color.Black
                 else MaterialTheme.colorScheme.onSurfaceVariant

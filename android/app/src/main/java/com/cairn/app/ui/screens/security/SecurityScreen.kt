@@ -29,23 +29,34 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
 import com.cairn.app.data.preferences.CairnPreferences
+import com.cairn.app.data.security.AuthResult
+import com.cairn.app.data.security.BiometricAuthManager
 import com.cairn.app.data.preferences.PreferencesRepository
 import com.cairn.app.ui.components.CairnCard
 import com.cairn.app.ui.components.CairnHeader
 import com.cairn.app.ui.components.PillTabs
+import com.cairn.app.ui.components.PillButton
 import com.cairn.app.ui.components.SectionHeader
 import com.cairn.app.ui.screens.settings.SettingsToggleRow
 import com.cairn.app.ui.theme.CairnColors
@@ -83,10 +94,66 @@ private val autoLockOptions = listOf(
 @Composable
 fun SecurityScreen(
     onBack: () -> Unit,
+    onLockNow: () -> Unit = {},
     viewModel: SecurityViewModel = hiltViewModel()
 ) {
     val preferences by viewModel.preferences
         .collectAsStateWithLifecycle(initialValue = CairnPreferences())
+
+    // Changing the app lock (either way) requires proving it's you first,
+    // so someone holding the unlocked phone can't quietly switch it off.
+    val context = LocalContext.current
+    val activity = context as? FragmentActivity
+    val authManager = remember(activity) {
+        activity?.let { BiometricAuthManager(it, ContextCompat.getMainExecutor(it)) }
+    }
+    val availability = remember(authManager) { authManager?.availability() }
+    var authMessage by remember { mutableStateOf<String?>(null) }
+    // (request id, action) — action: "enable" | "disable" | "test"
+    var authRequest by remember { mutableStateOf<Pair<Int, String>?>(null) }
+    var authCounter by remember { mutableIntStateOf(0) }
+
+    fun requestAuth(action: String) {
+        if (authManager == null || availability?.canAuthenticate != true) {
+            authMessage = availability?.explanation
+                ?: "Authentication isn't available on this device."
+            // Never trap the user: if nothing can authenticate, turning
+            // the lock OFF is still allowed (it couldn't engage anyway).
+            if (action == "disable") viewModel.setLockEnabled(false)
+            return
+        }
+        authMessage = null
+        authRequest = (++authCounter) to action
+    }
+
+    LaunchedEffect(authRequest) {
+        val (_, action) = authRequest ?: return@LaunchedEffect
+        val manager = authManager ?: return@LaunchedEffect
+        manager.authenticate(
+            title = when (action) {
+                "enable" -> "Turn on app lock"
+                "disable" -> "Turn off app lock"
+                else -> "Test unlock"
+            },
+            subtitle = "Fingerprint, face, or device PIN"
+        ).collect { result ->
+            when (result) {
+                is AuthResult.Success -> when (action) {
+                    "enable" -> {
+                        viewModel.setLockEnabled(true)
+                        authMessage = "App lock is on. Cairn will ask next time it opens."
+                    }
+                    "disable" -> {
+                        viewModel.setLockEnabled(false)
+                        authMessage = "App lock is off."
+                    }
+                    else -> authMessage = "That worked — unlock is ready."
+                }
+                is AuthResult.Cancelled -> authMessage = "Cancelled — nothing changed."
+                is AuthResult.Error -> authMessage = result.message
+            }
+        }
+    }
 
     Column(
         Modifier
@@ -144,15 +211,53 @@ fun SecurityScreen(
                     }
                     Switch(
                         checked = preferences.lockEnabled,
-                        onCheckedChange = viewModel::setLockEnabled
+                        onCheckedChange = { enabled ->
+                            requestAuth(if (enabled) "enable" else "disable")
+                        }
                     )
                 }
                 Spacer(Modifier.height(14.dp))
                 Text(
-                    "Require fingerprint, face, or device PIN to open Cairn.",
+                    "Require fingerprint, face, or device PIN to open Cairn. " +
+                        "Changing this setting asks you to authenticate first.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = Color.White.copy(alpha = 0.65f)
                 )
+                if (availability != null && !availability.canAuthenticate) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        availability.explanation,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = CairnColors.amber
+                    )
+                }
+                if (authMessage != null) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        authMessage.orEmpty(),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White
+                    )
+                }
+                Spacer(Modifier.height(16.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PillButton(
+                        text = "Test unlock prompt",
+                        onClick = { requestAuth("test") },
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (preferences.lockEnabled) {
+                        PillButton(
+                            text = "Lock now",
+                            onClick = onLockNow,
+                            containerColor = Color.White,
+                            contentColor = Color.Black,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
             }
         }
 

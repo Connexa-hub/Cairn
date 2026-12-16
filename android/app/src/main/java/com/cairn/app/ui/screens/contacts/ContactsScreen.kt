@@ -78,6 +78,8 @@ import com.cairn.app.ui.components.CairnCard
 import com.cairn.app.ui.components.ContactDisplay
 import com.cairn.app.ui.components.EmptyState
 import com.cairn.app.ui.components.PillButton
+import com.cairn.app.ui.components.ProfileNameDialog
+import com.cairn.app.ui.components.rememberPrefsViewModel
 import com.cairn.app.ui.components.SearchSettingsPill
 import com.cairn.app.ui.components.SectionHeader
 import com.cairn.app.ui.components.pressScale
@@ -116,7 +118,6 @@ fun ContactsScreen(
     onOpenSearch: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     onAddContact: () -> Unit = {},
-    onOpenProfile: () -> Unit = onAddContact,
     viewModel: ContactsViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -150,6 +151,8 @@ fun ContactsScreen(
             )
         }
 
+    var showProfileDialog by rememberSaveable { mutableStateOf(false) }
+    val prefsViewModel = rememberPrefsViewModel()
     var showGroups by rememberSaveable { mutableStateOf(false) }
     var selection by remember { mutableStateOf<GroupSelection?>(null) }
 
@@ -216,7 +219,11 @@ fun ContactsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(Modifier.weight(1f)) {
-                            Text("Contacts", style = MaterialTheme.typography.headlineSmall)
+                            Text(
+                                "Contacts",
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
                             Text(
                                 when {
                                     !state.loaded -> "Loading your people…"
@@ -237,7 +244,8 @@ fun ContactsScreen(
                     AlphaContactList(
                         contacts = displayedAll,
                         loaded = state.loaded,
-                        profileSubtitle = prefs.authEmail ?: "Your Cairn profile card",
+                        profileSubtitle = prefs.profileName.takeIf { it.isNotBlank() }
+                            ?: "Tap to tell Cairn your name",
                         groupsSubtitle = if (state.groups.isEmpty()) "Favorites, frequent and more"
                         else "${state.groups.size} ${if (state.groups.size == 1) "group" else "groups"}",
                         letterFor = { contact ->
@@ -248,7 +256,7 @@ fun ContactsScreen(
                                 )
                             )
                         },
-                        onOpenProfile = onOpenProfile,
+                        onOpenProfile = { showProfileDialog = true },
                         onOpenGroups = { showGroups = true },
                         onOpenContact = onOpenContact,
                         onCall = { number, contactId -> launchCall(number, contactId) },
@@ -258,6 +266,14 @@ fun ContactsScreen(
                 }
             }
         }
+    }
+
+    if (showProfileDialog) {
+        ProfileNameDialog(
+            currentName = prefs.profileName,
+            onSave = prefsViewModel::setProfileName,
+            onDismiss = { showProfileDialog = false }
+        )
     }
 }
 
@@ -299,6 +315,7 @@ private fun NameOnlyRow(
         Text(
             contact.displayName,
             style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
@@ -852,7 +869,10 @@ private fun ProfileGroupsRow(
         }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(
+                title, style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
             Text(
                 subtitle,
                 style = MaterialTheme.typography.bodyMedium,
