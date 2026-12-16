@@ -3,5 +3,6 @@
     <string name="app_name">Cairn</string>
     <string name="widget_label">Cairn quick dial</string>
     <string name="widget_description">Call favorites fast, or jump to the dialer and search.</string>
-    <string name="call_notification_channel">Calls</string>
+    <string name="call_notification_channel">Incoming calls</string>
+    <string name="ongoing_call_notification_channel">Ongoing call</string>
 </resources>

@@ -1,6 +1,7 @@
 package com.cairn.app.telephony
 
 import android.Manifest
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -8,17 +9,24 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.provider.ContactsContract
 import android.telecom.Call
 import android.telecom.CallAudioState
 import android.telecom.InCallService
 import androidx.core.app.NotificationCompat
+import androidx.core.app.Person
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.IconCompat
 import com.cairn.app.R
 import com.cairn.app.data.preferences.CairnPreferences
 import com.cairn.app.data.preferences.PreferencesRepository
@@ -33,10 +41,13 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Cairn's in-call service: bound by Telecom only while Cairn is the default
- * phone app. Owns bringing the in-call UI forward and the ringing
- * notification (full-screen intent, so incoming calls show over the lock
- * screen / when the app is backgrounded). Call state itself lives in
- * [CallManager]; this class never holds UI state.
+ * phone app. Owns bringing the in-call UI forward and the call
+ * notification. Surface rules (see [CallScreenLogic.notificationMode]):
+ * outgoing/active calls get a silent low-importance shade entry and NEVER
+ * a heads-up banner; a ringing call gets a heads-up Answer/Decline banner
+ * only when the user is in another app on an unlocked device, full-screen
+ * UI when locked/screen-off, and no banner when the call UI is already in
+ * front of them. Call state itself lives in [CallManager].
  */
 class CairnInCallService : InCallService() {
 
@@ -55,9 +66,19 @@ class CairnInCallService : InCallService() {
     private var torchCameraId: String? = null
     private var wasActive = false
 
+    // Signature of the last posted call notification. syncUiAndNotification
+    // runs on every call/preference change; reposting an identical
+    // notification is what made the old banner keep re-alerting.
+    private var lastNotificationSignature: String? = null
+
+    // Cached PhoneLookup result per number (name + photo) for the banner.
+    private var cachedCallerNumber: String? = null
+    private var cachedCallerName: String? = null
+    private var cachedCallerPhoto: Bitmap? = null
+
     override fun onCreate() {
         super.onCreate()
-        createNotificationChannel()
+        createNotificationChannels()
         CallManager.onCallsChanged = { syncUiAndNotification() }
         CallManager.attachService(this)
         scope.launch {
@@ -92,10 +113,22 @@ class CairnInCallService : InCallService() {
             }
             syncUiAndNotification()
         }
-        // Outgoing/dialing and ringing calls both get the UI immediately;
-        // as the default dialer we are exempt from background-launch limits.
-        launchInCallUi(call)
+        // Outgoing calls get the UI immediately — the user just dialed.
+        // Incoming calls do NOT: syncUiAndNotification decides between
+        // full-screen UI (locked/screen-off) and a heads-up banner (user
+        // is in another app), so we never yank them out of what they are
+        // doing. A call arriving in STATE_NEW is decided when it rings.
+        if (!isIncoming(call)) launchInCallUi(call)
         syncUiAndNotification()
+    }
+
+    private fun isIncoming(call: Call): Boolean {
+        val state = runCatching { call.state }.getOrNull() ?: return false
+        if (state == Call.STATE_RINGING) return true
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            runCatching {
+                call.details?.callDirection == Call.Details.DIRECTION_INCOMING
+            }.getOrDefault(false)
     }
 
     /**
@@ -164,21 +197,41 @@ class CairnInCallService : InCallService() {
         val active = primary?.isActive == true
         if (active && !wasActive && prefs.vibrateOnCall) vibrateBriefly()
         wasActive = active
-        when {
-            primary == null || primary.isDisconnected -> cancelCallNotification()
-            primary.isRinging -> {
-                if (rejectIfBlocked(primary.call)) {
-                    launchedFor.remove(primary.call)
-                    CallManager.onCallRemoved(primary.call)
-                    syncUiAndNotification()
-                    return
-                }
-                // A call can arrive in STATE_NEW and only later ring.
-                if (primary.call !in launchedFor) launchInCallUi(primary.call)
-                showCallNotification(primary, ringing = true)
-            }
-            else -> showCallNotification(primary, ringing = false)
+        if (primary != null && primary.isRinging && rejectIfBlocked(primary.call)) {
+            launchedFor.remove(primary.call)
+            CallManager.onCallRemoved(primary.call)
+            syncUiAndNotification()
+            return
         }
+        val mode = CallScreenLogic.notificationMode(
+            hasCall = primary != null,
+            ringing = primary?.isRinging == true,
+            disconnected = primary?.isDisconnected == true,
+            uiForeground = CallManager.inCallUiForeground,
+            lockedOrScreenOff = isLockedOrScreenOff()
+        )
+        when (mode) {
+            CallScreenLogic.NotificationMode.NONE -> cancelCallNotification()
+            CallScreenLogic.NotificationMode.INCOMING_FULL_SCREEN -> {
+                // Locked/screen-off: full-screen incoming UI, launched
+                // directly (default dialer) with the full-screen intent
+                // notification as the sanctioned fallback.
+                if (primary != null && primary.call !in launchedFor) {
+                    launchInCallUi(primary.call)
+                }
+                if (primary != null) showCallNotification(primary, mode)
+            }
+            // Banner (in another app), in-UI ringing, and quiet ongoing:
+            // notification only, never launch/yank the UI.
+            else -> if (primary != null) showCallNotification(primary, mode)
+        }
+    }
+
+    private fun isLockedOrScreenOff(): Boolean {
+        val keyguard = getSystemService(KeyguardManager::class.java)
+        if (keyguard?.isKeyguardLocked == true) return true
+        val power = getSystemService(PowerManager::class.java)
+        return power?.isInteractive == false
     }
 
     // ---- Flash-call (torch blink while ringing) ----
@@ -251,60 +304,193 @@ class CairnInCallService : InCallService() {
         }
     }
 
-    private fun showCallNotification(primary: CallManager.CallSnapshot, ringing: Boolean) {
+    private fun showCallNotification(
+        primary: CallManager.CallSnapshot,
+        mode: CallScreenLogic.NotificationMode
+    ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
         ) {
-            // Without the permission the direct activity launch above is our
-            // only surface — which, as default dialer, still works.
+            // Without the permission there is no banner; locked incoming
+            // calls still get the directly-launched full-screen UI, and
+            // the ongoing call remains reachable by reopening Cairn.
+            // As the default dialer the direct launch still works.
+            if (mode == CallScreenLogic.NotificationMode.INCOMING_BANNER &&
+                primary.call !in launchedFor
+            ) {
+                // Never strand a ringing call with no surface at all.
+                launchInCallUi(primary.call)
+            }
             return
         }
-        val title = primary.displayName ?: primary.number ?: "Unknown caller"
+        val (callerName, callerPhoto) = callerIdentity(primary)
+        val title = callerName ?: primary.number ?: "Unknown caller"
+        val ringing = mode == CallScreenLogic.NotificationMode.INCOMING_BANNER ||
+            mode == CallScreenLogic.NotificationMode.INCOMING_FULL_SCREEN ||
+            mode == CallScreenLogic.NotificationMode.INCOMING_IN_UI
         val text = when {
             ringing -> "Incoming call"
             primary.isOnHold -> "Call on hold"
             primary.isDialing -> "Calling…"
             else -> "Call in progress"
         }
+        // Dedupe: identical reposts must not re-alert. This sync runs on
+        // every call/preference change, which is exactly how the old
+        // high-priority banner kept disturbing outgoing/active calls.
+        val signature = "$mode|$title|$text|${primary.number}"
+        if (signature == lastNotificationSignature) return
+
         val contentIntent = PendingIntent.getActivity(
             this, REQUEST_CONTENT,
             Intent(this, InCallActivity::class.java).addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP
             ),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val builder = NotificationCompat.Builder(this, CHANNEL_CALLS)
-            .setSmallIcon(R.drawable.ic_stat_call)
-            .setContentTitle(title)
-            .setContentText(text)
-            .setCategory(NotificationCompat.CATEGORY_CALL)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setOngoing(true)
-            .setContentIntent(contentIntent)
-            .setPriority(NotificationCompat.PRIORITY_MAX)
-        if (ringing) {
-            // Full-screen intent: the sanctioned way to surface a ringing
-            // call over the lock screen. USE_FULL_SCREEN_INTENT is granted
-            // to the default dialer.
-            builder.setFullScreenIntent(contentIntent, true)
-            builder.addAction(
-                R.drawable.ic_stat_call, "Answer",
-                actionIntent(CallActionReceiver.ACTION_ANSWER, REQUEST_ANSWER)
-            )
-            builder.addAction(
-                R.drawable.ic_stat_call, "Decline",
-                actionIntent(CallActionReceiver.ACTION_DECLINE, REQUEST_DECLINE)
-            )
+        val answerIntent = actionIntent(CallActionReceiver.ACTION_ANSWER, REQUEST_ANSWER)
+        val declineIntent = actionIntent(CallActionReceiver.ACTION_DECLINE, REQUEST_DECLINE)
+        val endIntent = actionIntent(CallActionReceiver.ACTION_END, REQUEST_END)
+
+        val channelId = if (mode == CallScreenLogic.NotificationMode.ONGOING_QUIET ||
+            mode == CallScreenLogic.NotificationMode.INCOMING_IN_UI
+        ) {
+            CHANNEL_ONGOING
         } else {
-            builder.addAction(
-                R.drawable.ic_stat_call, "End call",
-                actionIntent(CallActionReceiver.ACTION_END, REQUEST_END)
-            )
+            CHANNEL_INCOMING
         }
+        val person = Person.Builder()
+            .setName(title)
+            .setImportant(true)
+            .apply {
+                if (callerPhoto != null) {
+                    setIcon(IconCompat.createWithBitmap(callerPhoto))
+                }
+            }
+            .build()
+
+        fun build(withCallStyle: Boolean): Notification {
+            val builder = NotificationCompat.Builder(this, channelId)
+                .setSmallIcon(R.drawable.ic_stat_call)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setCategory(NotificationCompat.CATEGORY_CALL)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setContentIntent(contentIntent)
+                .addPerson(person)
+            if (callerPhoto != null) builder.setLargeIcon(callerPhoto)
+            when (mode) {
+                CallScreenLogic.NotificationMode.INCOMING_BANNER -> {
+                    // The beautiful banner: high importance heads-up with
+                    // Answer/Decline; tap opens full-screen incoming UI.
+                    // No full-screen intent here — that is what would
+                    // take over the app the user is currently in.
+                    builder.setPriority(NotificationCompat.PRIORITY_HIGH)
+                    if (withCallStyle) {
+                        builder.setStyle(
+                            NotificationCompat.CallStyle.forIncomingCall(
+                                person, declineIntent, answerIntent
+                            )
+                        )
+                    } else {
+                        builder.addAction(R.drawable.ic_stat_call, "Decline", declineIntent)
+                        builder.addAction(R.drawable.ic_stat_call, "Answer", answerIntent)
+                    }
+                }
+                CallScreenLogic.NotificationMode.INCOMING_FULL_SCREEN -> {
+                    // Locked/screen-off: full-screen intent is the
+                    // sanctioned surface (USE_FULL_SCREEN_INTENT is
+                    // granted to the default dialer; Android 14+ limits
+                    // it to calling/alarm apps, which Cairn is).
+                    builder.setPriority(NotificationCompat.PRIORITY_HIGH)
+                    builder.setFullScreenIntent(contentIntent, true)
+                    if (withCallStyle) {
+                        builder.setStyle(
+                            NotificationCompat.CallStyle.forIncomingCall(
+                                person, declineIntent, answerIntent
+                            )
+                        )
+                    } else {
+                        builder.addAction(R.drawable.ic_stat_call, "Decline", declineIntent)
+                        builder.addAction(R.drawable.ic_stat_call, "Answer", answerIntent)
+                    }
+                }
+                CallScreenLogic.NotificationMode.INCOMING_IN_UI -> {
+                    // Call UI already in front of the user: quiet shade
+                    // entry with actions, no banner over their screen.
+                    builder.setPriority(NotificationCompat.PRIORITY_LOW)
+                    builder.setSilent(true)
+                    builder.addAction(R.drawable.ic_stat_call, "Decline", declineIntent)
+                    builder.addAction(R.drawable.ic_stat_call, "Answer", answerIntent)
+                }
+                else -> {
+                    // ONGOING_QUIET: outgoing/active/held. Silent,
+                    // low-importance, no heads-up, no full-screen intent.
+                    builder.setPriority(NotificationCompat.PRIORITY_LOW)
+                    builder.setSilent(true)
+                    if (withCallStyle) {
+                        builder.setStyle(
+                            NotificationCompat.CallStyle.forOngoingCall(person, endIntent)
+                        )
+                    } else {
+                        builder.addAction(R.drawable.ic_stat_call, "End call", endIntent)
+                    }
+                }
+            }
+            return builder.build()
+        }
+
+        val notification = runCatching { build(withCallStyle = true) }
+            .getOrElse { build(withCallStyle = false) }
         runCatching {
-            notificationManager().notify(NOTIFICATION_ID, builder.build())
+            notificationManager().notify(NOTIFICATION_ID, notification)
+            lastNotificationSignature = signature
         }
+    }
+
+    /**
+     * Caller name + photo for the banner: Telecom's display name first,
+     * else a cached PhoneLookup against the phone contacts. Any failure
+     * (no permission, unknown number) degrades to number-only.
+     */
+    private fun callerIdentity(
+        primary: CallManager.CallSnapshot
+    ): Pair<String?, Bitmap?> {
+        val number = primary.number
+        if (!number.isNullOrBlank() && number != cachedCallerNumber) {
+            cachedCallerNumber = number
+            cachedCallerName = null
+            cachedCallerPhoto = null
+            runCatching {
+                val uri = Uri.withAppendedPath(
+                    ContactsContract.PhoneLookup.CONTENT_FILTER_URI,
+                    Uri.encode(number)
+                )
+                contentResolver.query(
+                    uri,
+                    arrayOf(
+                        ContactsContract.PhoneLookup.DISPLAY_NAME,
+                        ContactsContract.PhoneLookup.PHOTO_URI
+                    ),
+                    null, null, null
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        cachedCallerName = cursor.getString(0)?.takeIf { it.isNotBlank() }
+                        val photoUri = cursor.getString(1)
+                        if (!photoUri.isNullOrBlank()) {
+                            cachedCallerPhoto = contentResolver
+                                .openInputStream(Uri.parse(photoUri))?.use { stream ->
+                                    BitmapFactory.decodeStream(stream)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+        return (primary.displayName ?: cachedCallerName) to cachedCallerPhoto
     }
 
     private fun actionIntent(action: String, requestCode: Int): PendingIntent =
@@ -315,31 +501,53 @@ class CairnInCallService : InCallService() {
         )
 
     private fun cancelCallNotification() {
+        lastNotificationSignature = null
         runCatching { notificationManager().cancel(NOTIFICATION_ID) }
     }
 
     private fun notificationManager(): NotificationManager =
         getSystemService(NotificationManager::class.java)
 
-    private fun createNotificationChannel() {
+    private fun createNotificationChannels() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val channel = NotificationChannel(
-            CHANNEL_CALLS,
+        // Incoming: high importance so the banner heads-up over another
+        // app. Telecom owns ringtone/vibration; never double-ring.
+        val incoming = NotificationChannel(
+            CHANNEL_INCOMING,
             getString(R.string.call_notification_channel),
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "Incoming and ongoing Cairn calls"
+            description = "Incoming Cairn calls"
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-            // Telecom owns ringtone/vibration for calls; the channel must
-            // not double-ring.
             setSound(null, null)
             enableVibration(false)
         }
-        runCatching { notificationManager().createNotificationChannel(channel) }
+        // Ongoing: low importance, silent, shade-only. This separate
+        // channel is the fix for the disturbing banner during
+        // outgoing/active calls (they previously shared the high
+        // channel above at maximum priority).
+        val ongoing = NotificationChannel(
+            CHANNEL_ONGOING,
+            getString(R.string.ongoing_call_notification_channel),
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = "Call in progress"
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            setSound(null, null)
+            enableVibration(false)
+            setShowBadge(false)
+        }
+        runCatching {
+            notificationManager().createNotificationChannels(listOf(incoming, ongoing))
+        }
     }
 
     companion object {
-        const val CHANNEL_CALLS = "cairn_calls"
+        // Same id as the old single channel, now incoming-only; ongoing
+        // calls moved to the quiet channel so existing installs stop
+        // banner-ing during outgoing/active calls immediately.
+        const val CHANNEL_INCOMING = "cairn_calls"
+        const val CHANNEL_ONGOING = "cairn_ongoing_call"
         private const val NOTIFICATION_ID = 4201
         private const val REQUEST_CONTENT = 1
         private const val REQUEST_ANSWER = 2

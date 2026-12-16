@@ -27,6 +27,22 @@ cairn/
 - **Run the backend** (optional, only needed for cross-device encrypted
   backup) → see [`backend/README.md`](backend/README.md).
 
+## What's in 1.4.2
+
+Version 1.4.2 fixes the call screen from device testing: tapping **More**
+no longer duplicates the speaker/audio-route control (there is now exactly
+one labelled Earpiece/Speaker/Bluetooth/Headset control, and More only
+reveals secondary actions); the default Cairn icon sits **centered** as the
+hero when no contact photo/wallpaper is set instead of a faint watermark
+behind the header; the vignette is deeper and blends in from the top, both
+sides and the bottom around the picture/icon; the **proximity sensor**
+blanks the screen at the ear in earpiece mode (and wakes it when moved
+away, never on loudspeaker/Bluetooth/headset); and the disturbing
+heads-up banner during outgoing/active calls is gone — those get a silent
+shade entry, while an incoming call in another app gets a heads-up
+Answer/Decline banner (tap for full-screen), and a locked phone still
+gets the full-screen incoming screen.
+
 ## What's in 1.4.1
 
 Version 1.4.1 ships the chosen **Icon H** — a bold C holding a handset,
