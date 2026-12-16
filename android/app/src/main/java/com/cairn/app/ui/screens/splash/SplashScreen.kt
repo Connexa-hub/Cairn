@@ -36,8 +36,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Cairn logo mark, drawn with Compose shapes only (no assets): a stack of
- * three rounded "stones" topped with a green dot — a cairn.
+ * Cairn logo mark: Icon H (bold C holding a handset), shared with the
+ * launcher icon and default avatar. [stoneColor] is the C colour,
+ * [dotColor] the handset/accent colour.
  */
 @Composable
 fun CairnLogoMark(
@@ -46,26 +47,12 @@ fun CairnLogoMark(
     dotColor: Color = CairnColors.green,
     baseWidth: Dp = 84.dp
 ) {
-    val barHeight = baseWidth * 0.21f
-    Column(
-        modifier,
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(baseWidth * 0.09f)
-    ) {
-        Box(Modifier.size(baseWidth * 0.26f).clip(CircleShape).background(dotColor))
-        Box(
-            Modifier.width(baseWidth * 0.52f).height(barHeight)
-                .clip(CircleShape).background(stoneColor)
-        )
-        Box(
-            Modifier.width(baseWidth * 0.76f).height(barHeight)
-                .clip(CircleShape).background(stoneColor)
-        )
-        Box(
-            Modifier.width(baseWidth).height(barHeight)
-                .clip(CircleShape).background(dotColor)
-        )
-    }
+    com.cairn.app.ui.components.CairnMark(
+        width = baseWidth,
+        stoneColor = stoneColor,
+        accentColor = dotColor,
+        modifier = modifier
+    )
 }
 
 @Composable

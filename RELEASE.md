@@ -1,6 +1,10 @@
 # Releasing Cairn
 
-Current version: **1.4.0** (`versionCode 6`) — device-test fixes
+Current version: **1.4.1** (`versionCode 7`) — Icon H launcher/default
+avatar/branding in light+dark variants, accent-recoloured in-app exactly
+and on the home screen via preset activity-aliases (custom accents map
+to the nearest preset there; Android has no runtime launcher tint).
+1.4.0 (`versionCode 6`) — device-test fixes
 (invisible names, insets, greeting/name, Search, role-first permissions,
 lock gating, animated onboarding/cards, new icon, call recording,
 default-avatar system) on top of 1.3.0 (reference-faithful layout/transitions and
@@ -11,7 +15,7 @@ call screen with picture/video wallpaper). The v1.0.0 base compiles, lints, and
 passes tests locally and in CI (verified 2026-12-16: `assembleDebug`,
 `assembleRelease`, `lintDebug`, Android JVM unit tests, 9 backend tests,
 backend Docker build) and was confirmed working on a real device. Before
-tagging v1.4.0, re-run the same checks on the 1.4.0 tree (CI does this on
+tagging v1.4.1, re-run the same checks on the 1.4.1 tree (CI does this on
 every push/PR) and smoke-test the dialer, default-phone-app flow, and
 widget on a real device with real calls — telecom behavior varies by OEM.
 

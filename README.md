@@ -27,6 +27,19 @@ cairn/
 - **Run the backend** (optional, only needed for cross-device encrypted
   backup) → see [`backend/README.md`](backend/README.md).
 
+## What's in 1.4.1
+
+Version 1.4.1 ships the chosen **Icon H** — a bold C holding a handset,
+transparent with no baked background, in both variants (accent/green C
+for light, white C for dark) — as the launcher icon (adaptive +
+monochrome themed icon), the default avatar, onboarding/splash/lock/
+About branding, the widget mark, and a faint call-screen watermark when
+no photo/wallpaper is set. Changing the accent colour recolours the
+icon: exactly everywhere in-app (custom colours included), and on the
+home screen via per-preset launcher aliases — Android cannot tint a
+launcher icon to an arbitrary colour, so a custom accent maps the
+home-screen icon to the nearest preset while staying exact in-app.
+
 ## What's in 1.3
 
 Version 1.4.0 fixes what device testing of 1.3.0 surfaced: contact names

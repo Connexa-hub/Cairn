@@ -11,6 +11,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.net.Uri
 import android.widget.RemoteViews
@@ -86,6 +87,8 @@ class CairnWidgetProvider : AppWidgetProvider() {
                 }
             }.getOrNull() ?: CairnPreferences()
             val accent = prefs.accentColorArgb.toInt()
+            // Widget card is dark: white-C Icon H, handset in the accent.
+            views.setImageViewBitmap(R.id.widget_logo, cairnMarkBitmap(accent))
             val onAccent = if (luminance(accent) > 0.45f) Color.BLACK else Color.WHITE
             // Pin widget calls to the chosen SIM when the mode names one;
             // "ask" leaves the system default (a widget cannot show the
@@ -105,7 +108,18 @@ class CairnWidgetProvider : AppWidgetProvider() {
                     views.setTextViewText(SLOT_NAMES[slot], firstName(favorite.name))
                     views.setImageViewBitmap(
                         SLOT_AVATARS[slot],
-                        avatarBitmap(PhoneGrouping.initials(favorite.name), colorFor(favorite.name), Color.WHITE)
+                        // Default avatar style applies on the widget too:
+                        // "cairn" shows Icon H (white C, accent handset);
+                        // initials/custom keep initials here (a widget
+                        // cannot safely decode the custom picture file).
+                        if (prefs.avatarStyle == "cairn") {
+                            cairnAvatarBitmap(accent)
+                        } else {
+                            avatarBitmap(
+                                PhoneGrouping.initials(favorite.name),
+                                colorFor(favorite.name), Color.WHITE
+                            )
+                        }
                     )
                     views.setContentDescription(
                         SLOT_CONTAINERS[slot], "Call ${favorite.name}"
@@ -194,6 +208,57 @@ class CairnWidgetProvider : AppWidgetProvider() {
             val key = name.trim().lowercase()
             if (key.isEmpty()) return AVATAR_COLORS[0]
             return AVATAR_COLORS[abs(key.hashCode()) % AVATAR_COLORS.size]
+        }
+
+        /**
+         * Icon H (bold C holding a handset) rendered for RemoteViews:
+         * white C for the dark widget card, handset in the user's accent
+         * (grey fallback for a near-black accent). Transparent background.
+         */
+        private fun cairnMarkBitmap(accent: Int): Bitmap {
+            val size = 168
+            val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            val cPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                style = Paint.Style.STROKE
+                strokeWidth = size * 0.27f
+                strokeCap = Paint.Cap.ROUND
+            }
+            val inset = cPaint.strokeWidth / 2f
+            canvas.drawArc(
+                RectF(inset, inset, size - inset, size - inset),
+                45f, 270f, false, cPaint
+            )
+            val handset = if (luminance(accent) < 0.08f) 0xFFBDBDBD.toInt() else accent
+            val hPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = handset
+                style = Paint.Style.STROKE
+                strokeWidth = size * 0.145f
+                strokeCap = Paint.Cap.ROUND
+            }
+            val r = size * 0.27f
+            canvas.drawArc(
+                RectF(size / 2f - r, size * 0.54f - r, size / 2f + r, size * 0.54f + r),
+                160f, 200f, false, hPaint
+            )
+            return bitmap
+        }
+
+        /** Icon H on a subtle dark disc, as a favorite-slot avatar. */
+        private fun cairnAvatarBitmap(accent: Int): Bitmap {
+            val size = 168
+            val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            val disc = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = SHORTCUT_DARK }
+            canvas.drawCircle(size / 2f, size / 2f, size / 2f, disc)
+            val mark = cairnMarkBitmap(accent)
+            val inset = size * 0.10f
+            canvas.drawBitmap(
+                mark, null,
+                RectF(inset, inset, size - inset, size - inset), null
+            )
+            return bitmap
         }
 
         /** Circular initial avatar rendered to a bitmap for RemoteViews. */

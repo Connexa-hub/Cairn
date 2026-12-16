@@ -97,6 +97,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.cairn.app.ui.components.CairnMark
 import com.cairn.app.data.preferences.CairnPreferences
 import com.cairn.app.data.repository.ContactRepository
 import com.cairn.app.ui.components.pressScale
@@ -333,6 +334,19 @@ fun InCallScreen(
                     )
                 )
             )
+        }
+        // No photo/wallpaper/custom backdrop: a faint Icon H watermark
+        // (white C, accent handset) in the clear upper zone — branding,
+        // not an avatar and not glowing, per the call-screen direction.
+        if (backdropBitmap == null && !showVideo && prefs.avatarStyle == "cairn") {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                CairnMark(
+                    width = 190.dp,
+                    stoneColor = Color.White.copy(alpha = 0.16f),
+                    accentColor = accent.copy(alpha = 0.35f),
+                    modifier = Modifier.padding(top = 120.dp)
+                )
+            }
         }
         // Frosted lower layer (Truecaller-style): a blurred copy of the
         // same image, gradient-masked in over the lower ~45% so the

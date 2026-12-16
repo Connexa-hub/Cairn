@@ -85,6 +85,7 @@ import androidx.lifecycle.viewModelScope
 import android.app.NotificationManager
 import android.os.Build
 import com.cairn.app.BuildConfig
+import com.cairn.app.ui.components.CairnMark
 import com.cairn.app.data.preferences.CairnPreferences
 import com.cairn.app.data.preferences.PreferencesRepository
 import com.cairn.app.telephony.CallActions
@@ -669,15 +670,8 @@ fun CallSettingsScreen(
         SettingsSection("About") {
             CairnCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Surface(color = MaterialTheme.colorScheme.primary, shape = CircleShape) {
-                        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(54.dp)) {
-                            Icon(
-                                Icons.Default.Info,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(27.dp)
-                            )
-                        }
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(54.dp)) {
+                        CairnMark(width = 50.dp)
                     }
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {

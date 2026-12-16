@@ -62,10 +62,6 @@
             android:launchMode="singleTop"
             android:theme="@style/Theme.Cairn"
             android:windowSoftInputMode="adjustResize">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
             <!-- Default-dialer qualification: handle ACTION_DIAL with a
                  tel: number and with no data (empty dialer). -->
             <intent-filter>
@@ -89,6 +85,151 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+
+
+        <!-- Launcher alias: Green accent Icon H. Exactly one alias is
+             enabled at a time (LauncherIcons.sync); Android cannot
+             recolour a launcher icon to an arbitrary runtime colour. -->
+        <activity-alias
+            android:name=".MainActivityGreen"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_green"
+            android:label="@string/app_name"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- Launcher alias: Blue accent Icon H. Exactly one alias is
+             enabled at a time (LauncherIcons.sync); Android cannot
+             recolour a launcher icon to an arbitrary runtime colour. -->
+        <activity-alias
+            android:name=".MainActivityBlue"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_blue"
+            android:label="@string/app_name"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- Launcher alias: Purple accent Icon H. Exactly one alias is
+             enabled at a time (LauncherIcons.sync); Android cannot
+             recolour a launcher icon to an arbitrary runtime colour. -->
+        <activity-alias
+            android:name=".MainActivityPurple"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_purple"
+            android:label="@string/app_name"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- Launcher alias: Pink accent Icon H. Exactly one alias is
+             enabled at a time (LauncherIcons.sync); Android cannot
+             recolour a launcher icon to an arbitrary runtime colour. -->
+        <activity-alias
+            android:name=".MainActivityPink"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_pink"
+            android:label="@string/app_name"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- Launcher alias: Orange accent Icon H. Exactly one alias is
+             enabled at a time (LauncherIcons.sync); Android cannot
+             recolour a launcher icon to an arbitrary runtime colour. -->
+        <activity-alias
+            android:name=".MainActivityOrange"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_orange"
+            android:label="@string/app_name"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- Launcher alias: Red accent Icon H. Exactly one alias is
+             enabled at a time (LauncherIcons.sync); Android cannot
+             recolour a launcher icon to an arbitrary runtime colour. -->
+        <activity-alias
+            android:name=".MainActivityRed"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_red"
+            android:label="@string/app_name"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- Launcher alias: Teal accent Icon H. Exactly one alias is
+             enabled at a time (LauncherIcons.sync); Android cannot
+             recolour a launcher icon to an arbitrary runtime colour. -->
+        <activity-alias
+            android:name=".MainActivityTeal"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_teal"
+            android:label="@string/app_name"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- Launcher alias: Black accent Icon H. Exactly one alias is
+             enabled at a time (LauncherIcons.sync); Android cannot
+             recolour a launcher icon to an arbitrary runtime colour. -->
+        <activity-alias
+            android:name=".MainActivityBlack"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_black"
+            android:label="@string/app_name"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- Launcher alias: White accent Icon H. Exactly one alias is
+             enabled at a time (LauncherIcons.sync); Android cannot
+             recolour a launcher icon to an arbitrary runtime colour. -->
+        <activity-alias
+            android:name=".MainActivityWhite"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_white"
+            android:label="@string/app_name"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
 
         <!-- In-call UI. Not exported (only our service/notification launch
              it), shows over the lock screen, kept out of recents. Deliberately
