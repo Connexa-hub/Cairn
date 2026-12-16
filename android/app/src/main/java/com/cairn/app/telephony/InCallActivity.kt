@@ -47,7 +47,9 @@ class InCallActivity : ComponentActivity() {
             CairnTheme(
                 darkTheme = darkTheme,
                 dynamicColor = prefs.dynamicColor,
-                accentColor = Color(prefs.accentColorArgb)
+                accentColor = Color(prefs.accentColorArgb),
+                avatarStyle = prefs.avatarStyle,
+                customAvatarPath = prefs.customAvatarPath
             ) {
                 InCallScreen(
                     contactRepository = contactRepository,

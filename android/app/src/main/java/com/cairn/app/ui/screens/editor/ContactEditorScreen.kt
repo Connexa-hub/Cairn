@@ -293,7 +293,7 @@ fun ContactEditorScreen(
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = WindowInsets.systemBars,
+        contentWindowInsets = com.cairn.app.ui.components.imeAwareInsets(WindowInsets.systemBars),
         snackbarHost = { SnackbarHost(snackbar) }
     ) { padding ->
         if (!state.loaded) {

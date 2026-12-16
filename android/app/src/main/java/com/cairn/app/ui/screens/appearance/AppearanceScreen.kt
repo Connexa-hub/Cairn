@@ -27,7 +27,11 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Colorize
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.LightMode
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -49,6 +53,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -57,6 +62,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.cairn.app.data.preferences.CairnPreferences
 import com.cairn.app.data.preferences.PreferencesRepository
+import com.cairn.app.ui.components.CairnAvatar
 import com.cairn.app.ui.components.CairnCard
 import com.cairn.app.ui.components.CairnHeader
 import com.cairn.app.ui.components.PillButton
@@ -92,6 +98,38 @@ class AppearanceViewModel @Inject constructor(
 
     fun setStartRoute(route: String) {
         viewModelScope.launch { preferencesRepository.setStartRoute(route) }
+    }
+
+    fun setAvatarStyle(style: String) {
+        viewModelScope.launch { preferencesRepository.setAvatarStyle(style) }
+    }
+
+    /** Copy the picked picture into app storage and select it. */
+    fun setCustomAvatar(context: android.content.Context, uri: android.net.Uri) {
+        viewModelScope.launch {
+            val path = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    val dir = java.io.File(context.filesDir, "avatar").apply { mkdirs() }
+                    val file = java.io.File(dir, "custom_avatar.img")
+                    val tmp = java.io.File(dir, "custom_avatar.tmp")
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        tmp.outputStream().use { input.copyTo(it) }
+                    } ?: return@runCatching null
+                    if (tmp.length() == 0L) {
+                        tmp.delete(); return@runCatching null
+                    }
+                    if (file.exists()) file.delete()
+                    if (!tmp.renameTo(file)) {
+                        tmp.copyTo(file, overwrite = true); tmp.delete()
+                    }
+                    file.absolutePath
+                }.getOrNull()
+            }
+            if (path != null) {
+                preferencesRepository.setCustomAvatarPath(path)
+                preferencesRepository.setAvatarStyle("custom")
+            }
+        }
     }
 }
 
@@ -130,6 +168,10 @@ fun AppearanceScreen(
         .collectAsStateWithLifecycle(initialValue = CairnPreferences())
     val accent = Color(preferences.accentColorArgb)
     var customPickerOpen by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val avatarPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri -> if (uri != null) viewModel.setCustomAvatar(context, uri) }
 
     Column(
         Modifier
@@ -277,6 +319,80 @@ fun AppearanceScreen(
                 "The screen Cairn shows when it opens. Opening Cairn from " +
                     "a call or widget still goes straight to that screen."
             )
+        }
+
+        SettingsSection("Default avatar") {
+            CairnCard {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    CairnAvatar(name = "Ada Lovelace", size = 64.dp)
+                    Spacer(Modifier.width(16.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            when (preferences.avatarStyle) {
+                                "initials" -> "Initials"
+                                "custom" -> "Your picture"
+                                else -> "Cairn icon"
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            "Shown wherever a contact has no photo — contacts, " +
+                                "search, recents and the call screen. A contact's " +
+                                "own photo always wins.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                val avatarStyles = listOf(
+                    "cairn" to "Cairn icon",
+                    "initials" to "Initials",
+                    "custom" to "My picture"
+                )
+                PillTabs(
+                    tabs = avatarStyles.map { it.second },
+                    selectedIndex = avatarStyles
+                        .indexOfFirst { it.first == preferences.avatarStyle }
+                        .coerceAtLeast(0),
+                    onSelect = { index ->
+                        val style = avatarStyles[index].first
+                        if (style == "custom" &&
+                            preferences.customAvatarPath.isNullOrBlank()
+                        ) {
+                            runCatching { avatarPicker.launch(arrayOf("image/*")) }
+                        } else {
+                            viewModel.setAvatarStyle(style)
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(12.dp))
+                PillButton(
+                    text = if (preferences.customAvatarPath.isNullOrBlank()) {
+                        "Choose my picture"
+                    } else {
+                        "Change my picture"
+                    },
+                    icon = Icons.Default.PhotoLibrary,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        runCatching { avatarPicker.launch(arrayOf("image/*")) }
+                    }
+                )
+                Text(
+                    "Initials use first + last name letters only — never " +
+                        "phone-number digits.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 10.dp)
+                )
+            }
         }
 
         SettingsSection("Dynamic colour") {

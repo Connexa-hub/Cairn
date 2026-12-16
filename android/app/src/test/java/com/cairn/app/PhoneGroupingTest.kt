@@ -53,9 +53,12 @@ class PhoneGroupingTest {
         assertEquals("#", PhoneGrouping.initials("!!! ???"))
     }
 
-    @Test fun initialsSkipsLeadingSymbolsAndKeepsDigits() {
+    @Test fun initialsSkipsLeadingSymbolsAndNeverShowsDigits() {
         assertEquals("DA", PhoneGrouping.initials("!David Adeyemi"))
-        assertEquals("1M", PhoneGrouping.initials("123 Main"))
+        // Letters only: digits are never initials (unknown-caller numbers).
+        assertEquals("#", PhoneGrouping.initials("123 Main"))
+        assertEquals("#", PhoneGrouping.initials("+234 801 234 5678"))
+        assertEquals("#", PhoneGrouping.initials("08031234567"))
     }
 
     // --- sectionLetter ---

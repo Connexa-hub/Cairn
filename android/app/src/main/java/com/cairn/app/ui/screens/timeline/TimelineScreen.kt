@@ -212,12 +212,8 @@ fun TimelineScreen(
                             .clickable(onClick = onOpenHome)
                             .padding(vertical = 2.dp)
                     ) {
-                        val greeting = when (LocalTime.now().hour) {
-                            in 5..11 -> "Good morning"
-                            in 12..16 -> "Good afternoon"
-                            in 17..21 -> "Good evening"
-                            else -> "Hello"
-                        }
+                        val greeting = com.cairn.app.domain.Greeting
+                            .greetingForHour(LocalTime.now().hour, prefs.profileName)
                         Text(
                             greeting,
                             style = MaterialTheme.typography.labelMedium,

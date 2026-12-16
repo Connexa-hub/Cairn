@@ -18,6 +18,7 @@ import com.cairn.app.data.preferences.CairnPreferences
 import com.cairn.app.data.preferences.PreferencesRepository
 import com.cairn.app.data.repository.ContactRepository
 import com.cairn.app.ui.navigation.CairnNavHost
+import com.cairn.app.ui.navigation.LockRouting
 import com.cairn.app.ui.navigation.Routes
 import com.cairn.app.ui.theme.CairnTheme
 import com.cairn.app.widget.WidgetFavorite
@@ -58,7 +59,10 @@ class MainActivity : FragmentActivity() {
                 "system" -> isSystemInDarkTheme()
                 else -> true
             }
-            CairnTheme(darkTheme = dark, dynamicColor = prefs.dynamicColor, accentColor = Color(prefs.accentColorArgb)) {
+            CairnTheme(darkTheme = dark, dynamicColor = prefs.dynamicColor, accentColor = Color(prefs.accentColorArgb),
+                avatarStyle = prefs.avatarStyle,
+                customAvatarPath = prefs.customAvatarPath
+            ) {
                 CairnNavHost(initialRoute = initialRoute)
             }
         }
@@ -101,14 +105,15 @@ class MainActivity : FragmentActivity() {
 
         /**
          * Map an incoming intent to a route, or null for a normal launch.
-         * Note: an external route intentionally skips the lock screen in
-         * CairnNavHost — that is what being the phone app requires (the
-         * dialer must open instantly); archive screens remain behind the
-         * normal in-app navigation/auto-lock.
+         * EXTRA_ROUTE is allowlisted (dialer/search/home/contacts/recents)
+         * so another app can't deep-link into archive/settings screens,
+         * and CairnNavHost still gates every external route behind the
+         * app lock when it is enabled.
          */
         fun routeFromIntent(intent: Intent?): String? {
             if (intent == null) return null
-            intent.getStringExtra(EXTRA_ROUTE)?.takeIf { it.isNotBlank() }?.let { return it }
+            LockRouting.sanitizeExternalRoute(intent.getStringExtra(EXTRA_ROUTE))
+                ?.let { return it }
             return when (intent.action) {
                 Intent.ACTION_DIAL, Intent.ACTION_VIEW -> {
                     val number = intent.data?.schemeSpecificPart.orEmpty()

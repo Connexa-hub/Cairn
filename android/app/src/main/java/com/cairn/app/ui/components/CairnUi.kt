@@ -1,8 +1,15 @@
 package com.cairn.app.ui.components
 
 import android.graphics.BitmapFactory
+import android.os.Build
 import android.net.Uri
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
@@ -51,6 +58,12 @@ import androidx.compose.ui.unit.sp
 import com.cairn.app.data.local.entity.CallType
 import com.cairn.app.domain.PhoneGrouping
 import com.cairn.app.ui.theme.CairnColors
+import com.cairn.app.ui.theme.LocalAvatarStyle
+import com.cairn.app.ui.theme.LocalCustomAvatarPath
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
@@ -73,7 +86,46 @@ fun avatarColorFor(name: String?): Color {
     return CairnColors.avatarPalette[abs(key.hashCode()) % CairnColors.avatarPalette.size]
 }
 
-/** Big circular avatar: contact photo when available, else vivid initials. */
+/**
+ * The Cairn mark: a dot over three stacked stones (widest at the base),
+ * matching the launcher icon. [width] is the base stone's width.
+ */
+@Composable
+fun CairnMark(
+    width: Dp,
+    stoneColor: Color = Color.White,
+    accentColor: Color = MaterialTheme.colorScheme.primary,
+    modifier: Modifier = Modifier
+) {
+    val barHeight = width * 0.16f
+    Column(
+        modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(width * 0.07f)
+    ) {
+        Box(Modifier.size(width * 0.20f).clip(CircleShape).background(accentColor))
+        Box(
+            Modifier.width(width * 0.52f).height(barHeight)
+                .clip(CircleShape).background(stoneColor)
+        )
+        Box(
+            Modifier.width(width * 0.76f).height(barHeight)
+                .clip(CircleShape).background(stoneColor)
+        )
+        Box(
+            Modifier.width(width).height(barHeight)
+                .clip(CircleShape).background(accentColor)
+        )
+    }
+}
+
+/**
+ * Circular avatar. A contact photo always wins; without one, the user's
+ * chosen default style applies (Appearance → Default avatar):
+ * "cairn" (the Cairn mark, default), "initials" (first+last letters,
+ * never digits), or "custom" (their own picture). Applies everywhere
+ * CairnAvatar is used, including the call screen.
+ */
 @Composable
 fun CairnAvatar(
     name: String?,
@@ -82,6 +134,8 @@ fun CairnAvatar(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val avatarStyle = LocalAvatarStyle.current
+    val customPath = LocalCustomAvatarPath.current
     val bitmap by produceState<ImageBitmap?>(initialValue = null, photoUri) {
         value = if (photoUri.isNullOrBlank()) null else withContext(Dispatchers.IO) {
             runCatching {
@@ -99,24 +153,104 @@ fun CairnAvatar(
             }.getOrNull()
         }
     }
+    val customBitmap by produceState<ImageBitmap?>(
+        initialValue = null, avatarStyle, customPath
+    ) {
+        value = if (avatarStyle != "custom" || customPath.isNullOrBlank()) {
+            null
+        } else {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val file = File(customPath)
+                    if (!file.exists()) return@runCatching null
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFile(file.absolutePath, bounds)
+                    var sample = 1
+                    while (bounds.outWidth / sample > 256 ||
+                        bounds.outHeight / sample > 256
+                    ) sample *= 2
+                    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                    BitmapFactory.decodeFile(file.absolutePath, opts)?.asImageBitmap()
+                }.getOrNull()
+            }
+        }
+    }
+    val bmp = bitmap
+    val custom = customBitmap
     Box(
-        modifier = modifier.size(size).clip(CircleShape)
-            .background(avatarColorFor(name)),
+        modifier = modifier.size(size).clip(CircleShape).background(
+            when {
+                bmp != null || custom != null -> Color.Transparent
+                avatarStyle == "initials" -> avatarColorFor(name)
+                else -> Color.Black
+            }
+        ),
         contentAlignment = Alignment.Center
     ) {
-        val bmp = bitmap
-        if (bmp != null) {
-            Image(bmp, contentDescription = name, contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize())
-        } else {
-            Text(
+        when {
+            bmp != null -> Image(
+                bmp, contentDescription = name, contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            custom != null -> Image(
+                custom, contentDescription = name, contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            avatarStyle == "initials" -> Text(
                 PhoneGrouping.initials(name),
                 color = Color.White,
                 fontWeight = FontWeight.ExtraBold,
                 fontSize = (size.value * 0.36f).sp,
                 textAlign = TextAlign.Center
             )
+            else -> CairnMark(width = size * 0.62f)
         }
+    }
+}
+
+/**
+ * Slowly drifting two-stop gradient for hero/smart cards — alive without
+ * being busy. One infinite transition per card, 9s cycle, GPU-cheap
+ * (brush offset only). Colours are the caller's, so accent is respected.
+ */
+@Composable
+fun animatedCardBrush(base: Color, glow: Color): Brush {
+    val transition = rememberInfiniteTransition(label = "cardGradient")
+    val drift by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 9_000, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "cardGradientDrift"
+    )
+    return Brush.linearGradient(
+        colors = listOf(glow, base, glow.copy(alpha = 0.55f)),
+        start = Offset(drift * 420f, 0f),
+        end = Offset(420f - drift * 220f, 520f)
+    )
+}
+
+/**
+ * Entrance for cards: fade + rise once when first composed. Stagger via
+ * [delayMs]. Performance-safe (alpha/translation only).
+ */
+@Composable
+fun Modifier.cardEntrance(delayMs: Long = 0L): Modifier {
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (delayMs > 0) kotlinx.coroutines.delay(delayMs)
+        visible = true
+    }
+    val progress by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = tween(durationMillis = 420),
+        label = "cardEntrance"
+    )
+    return this.graphicsLayer {
+        alpha = progress
+        translationY = (1f - progress) * 26f
     }
 }
 
@@ -263,21 +397,26 @@ fun EmptyState(
     message: String,
     modifier: Modifier = Modifier,
     actionLabel: String? = null,
-    onAction: (() -> Unit)? = null
+    onAction: (() -> Unit)? = null,
+    compact: Boolean = false
 ) {
     Column(
-        modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 40.dp),
+        modifier.fillMaxWidth().padding(
+            horizontal = 32.dp, vertical = if (compact) 16.dp else 40.dp
+        ),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = CircleShape,
-            modifier = Modifier.size(88.dp)) {
+            modifier = Modifier.size(if (compact) 64.dp else 88.dp)) {
             Box(contentAlignment = Alignment.Center) {
-                Icon(icon, contentDescription = null, modifier = Modifier.size(40.dp),
+                Icon(icon, contentDescription = null,
+                    modifier = Modifier.size(if (compact) 30.dp else 40.dp),
                     tint = MaterialTheme.colorScheme.primary)
             }
         }
-        Spacer(Modifier.height(20.dp))
-        Text(title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(if (compact) 14.dp else 20.dp))
+        Text(title, style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.Center)
         Spacer(Modifier.height(8.dp))
         Text(message, style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
@@ -356,7 +495,11 @@ fun CairnCard(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, cont
         mod = mod.pressScale(interaction)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
     }
-    Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(28.dp), modifier = mod) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = RoundedCornerShape(28.dp),
+        modifier = mod.cardEntrance()
+    ) {
         Column(Modifier.padding(20.dp), content = content)
     }
 }
@@ -385,6 +528,7 @@ fun ContactRow(
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(name, style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false))
                 if (isFavorite) {
@@ -500,4 +644,60 @@ fun CallHistoryRow(
             }
         }
     }
+}
+
+/**
+ * [base] insets plus the IME inset on API 30+, where [WindowInsets.ime] is
+ * real. Below API 30 the IME inset is always zero and `adjustResize`
+ * already shrinks the window, so adding it would double-count the keyboard
+ * height on some OEM builds. Use for Scaffold contentWindowInsets and for
+ * bottom bars / settings screens that must clear the keyboard.
+ */
+@Composable
+fun imeAwareInsets(base: WindowInsets): WindowInsets =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) base.union(WindowInsets.ime)
+    else base
+
+/**
+ * "What should Cairn call you?" editor, shared by My Profile (Contacts) and
+ * the Settings hero. The name is only ever what the user typed here (or in
+ * onboarding) — blank means greetings carry no name.
+ */
+@Composable
+fun ProfileNameDialog(
+    currentName: String,
+    onSave: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var name by remember(currentName) { mutableStateOf(currentName) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("What should Cairn call you?") },
+        text = {
+            Column {
+                Text(
+                    "Used in greetings like \"Good morning, \u2026\". " +
+                        "Leave it blank and Cairn will greet you without a name.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(16.dp))
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    singleLine = true,
+                    label = { Text("Your name") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(name.trim()); onDismiss() }) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
 }

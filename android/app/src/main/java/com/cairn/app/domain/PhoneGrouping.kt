@@ -9,11 +9,16 @@ import java.util.Locale
 /** Pure, unit-tested grouping / matching logic for the phone UI. */
 object PhoneGrouping {
 
+    /**
+     * First + last name initials, LETTERS ONLY — never digits. A bare
+     * phone number (unknown caller) has no initials, so it returns "#"
+     * rather than showing number digits as if they were a name.
+     */
     fun initials(name: String?): String {
         val parts = name?.trim()?.split(Regex("\\s+"))?.filter { it.isNotEmpty() } ?: emptyList()
         if (parts.isEmpty()) return "#"
-        val first = parts.first().firstOrNull { it.isLetterOrDigit() } ?: return "#"
-        val last = if (parts.size > 1) parts.last().firstOrNull { it.isLetterOrDigit() } else null
+        val first = parts.first().firstOrNull { it.isLetter() } ?: return "#"
+        val last = if (parts.size > 1) parts.last().firstOrNull { it.isLetter() } else null
         return (first.toString() + (last?.toString() ?: "")).uppercase(Locale.ROOT)
     }
 

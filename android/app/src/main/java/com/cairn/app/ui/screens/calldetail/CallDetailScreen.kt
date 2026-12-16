@@ -24,6 +24,9 @@ import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SimCard
@@ -37,6 +40,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -54,6 +58,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cairn.app.domain.PhoneGrouping
 import com.cairn.app.telephony.CallActions
+import com.cairn.app.telephony.CallRecorder
 import com.cairn.app.telephony.rememberCallLauncher
 import com.cairn.app.ui.components.WhatsAppRoundAction
 import com.cairn.app.ui.components.CairnAvatar
@@ -103,7 +108,7 @@ fun CallDetailScreen(
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = WindowInsets.systemBars
+        contentWindowInsets = com.cairn.app.ui.components.imeAwareInsets(WindowInsets.systemBars)
     ) { padding ->
         val c = call
         Column(
@@ -268,6 +273,8 @@ fun CallDetailScreen(
                     )
                 }
 
+                RecordingsSection(number = c.rawNumber)
+
                 Spacer(Modifier.height(24.dp))
                 SectionHeader("Note")
                 Spacer(Modifier.height(10.dp))
@@ -345,5 +352,175 @@ private fun DetailRow(icon: ImageVector, iconColor: Color, label: String, value:
                 fontWeight = FontWeight.SemiBold
             )
         }
+    }
+}
+
+/**
+ * Recordings for this call's number: play/pause (MediaPlayer), share via
+ * FileProvider, delete. Empty state explains how to record instead of
+ * hiding the feature.
+ */
+@Composable
+private fun RecordingsSection(number: String) {
+    val context = LocalContext.current
+    var recordings by remember(number) {
+        mutableStateOf(CallRecorder.listForNumber(context, number))
+    }
+    var playingPath by remember { mutableStateOf<String?>(null) }
+    val player = remember { android.media.MediaPlayer() }
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { player.stop() }
+            runCatching { player.release() }
+        }
+    }
+    fun togglePlay(recording: CallRecorder.Recording) {
+        if (playingPath == recording.file.absolutePath) {
+            runCatching { player.pause() }
+            playingPath = null
+            return
+        }
+        runCatching {
+            player.reset()
+            player.setDataSource(recording.file.absolutePath)
+            player.setOnCompletionListener { playingPath = null }
+            player.prepare()
+            player.start()
+            playingPath = recording.file.absolutePath
+        }.onFailure { playingPath = null }
+    }
+
+    Spacer(Modifier.height(24.dp))
+    SectionHeader("Recordings")
+    Spacer(Modifier.height(10.dp))
+    CairnCard {
+        if (recordings.isEmpty()) {
+            Text(
+                "No recordings for this number yet. Turn on Auto-record in " +
+                    "Call Settings, or tap Record during a call — recordings " +
+                    "will appear here to play, share, or delete.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        } else {
+            recordings.forEachIndexed { index, recording ->
+                if (index > 0) DetailDivider()
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Surface(
+                        color = CairnColors.danger, shape = CircleShape,
+                        modifier = Modifier.size(44.dp).clickable { togglePlay(recording) }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                if (playingPath == recording.file.absolutePath) {
+                                    Icons.Filled.Pause
+                                } else {
+                                    Icons.Filled.PlayArrow
+                                },
+                                contentDescription = if (
+                                    playingPath == recording.file.absolutePath
+                                ) "Pause recording" else "Play recording",
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            DateTimeFormatter.ofPattern(
+                                "MMM d, yyyy · h:mm a",
+                                androidx.compose.ui.platform.LocalConfiguration
+                                    .current.locales[0]
+                            ).format(
+                                Instant.ofEpochMilli(recording.startedAtMillis)
+                                    .atZone(ZoneId.systemDefault())
+                            ),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            buildString {
+                                if (recording.durationSeconds > 0) {
+                                    append(
+                                        PhoneGrouping.formatDuration(
+                                            recording.durationSeconds.toInt()
+                                        )
+                                    )
+                                }
+                                recording.sourceLabel?.let {
+                                    if (isNotEmpty()) append(" · ")
+                                    append(it)
+                                }
+                                if (isEmpty()) append("Call recording")
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = CircleShape,
+                        modifier = Modifier.size(40.dp).clickable {
+                            shareRecording(context, recording)
+                        }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Filled.Share,
+                                contentDescription = "Share recording",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = CircleShape,
+                        modifier = Modifier.size(40.dp).clickable {
+                            if (playingPath == recording.file.absolutePath) {
+                                runCatching { player.stop() }
+                                playingPath = null
+                            }
+                            CallRecorder.delete(recording)
+                            recordings = CallRecorder.listForNumber(context, number)
+                        }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Filled.Delete,
+                                contentDescription = "Delete recording",
+                                tint = CairnColors.danger,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun shareRecording(
+    context: android.content.Context,
+    recording: CallRecorder.Recording
+) {
+    runCatching {
+        val uri = androidx.core.content.FileProvider.getUriForFile(
+            context,
+            context.packageName + ".fileprovider",
+            recording.file
+        )
+        val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type = "audio/mp4"
+            putExtra(android.content.Intent.EXTRA_STREAM, uri)
+            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(
+            android.content.Intent.createChooser(intent, "Share recording")
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
     }
 }

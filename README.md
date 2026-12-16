@@ -29,7 +29,26 @@ cairn/
 
 ## What's in 1.3
 
-Version 1.3.0 is a pixel-faithful layout/transition pass matching the
+Version 1.4.0 fixes what device testing of 1.3.0 surfaced: contact names
+invisible in dark mode (the theme never provided a default content
+colour), onboarding/lock/permissions flowing under the status bar, a
+truncated greeting/date on Home (now a full time-aware greeting using
+the name *you* choose in onboarding/My Profile/Settings — never
+hard-coded — plus the full date), a messy Search screen (stable filter
+tabs, centred empty state, search pill anchored above the keyboard),
+role-first permissions (make Cairn your phone app first, then only the
+missing runtime permissions, with an honest restricted-settings guide
+for sideloaded builds), and an app lock that gates every entry path
+(cold start, widget/dialer intents, auto-lock) instead of only the
+normal launch. It also adds animated onboarding and animated-gradient
+cards, a new Cairn launcher icon (stacked-stones mark), real call
+recording (auto-record toggle + in-call Record button; recordings play,
+share, and delete from call detail — microphone/voice-communication
+path, so the far side may be quiet and speakerphone helps; check local
+consent rules), an Infinix/iPhone-style call screen (clear photo/wallpaper/gradient backdrop with frosted lower buttons zone, no avatar or glowing icon, labelled Record/Mute/Hold grid, speaker | red end circle | keypad), and a
+default-avatar system (Cairn icon by default, or initials — letters
+only, never number digits — or your own picture, in Appearance).
+1.3.0 is a pixel-faithful layout/transition pass matching the
 stock dialer: compact bottom-left Recents|Contacts pill with a separate
 round dialpad/+ button, centered All | Missed Calls underline tabs,
 avatar-free Recents rows, a no-scrim dialpad sheet that slides over
@@ -64,8 +83,11 @@ base described below.
 
 ## Make Cairn your phone app
 
-1. Install Cairn and finish onboarding + permissions (contacts, call log,
-   phone state, make calls, and notifications on Android 13+).
+1. Install Cairn and finish onboarding. Permissions are role-first:
+   make Cairn your phone app first, then grant only what's still missing
+   (contacts, call log, phone state, make calls, notifications on
+   Android 13+). Microphone access is only asked if you turn on call
+   recording.
 2. In Cairn, go to **Settings → Phone app** (or follow the prompt on
    Home) and tap **Set Cairn as default**.
 3. Android shows a system confirmation — choose **Cairn** as the default
@@ -98,8 +120,9 @@ Full detail in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) §6–7.
 
 ## Project status
 
-**v1.3.0 (versionCode 4) — reference-faithful layout/transitions,
-start-route setting, on top of v1.2.0 (merged PR #3, CI green).** v1.1.0 merged via PR #2 with
+**v1.4.0 (versionCode 6) — names/insets/greeting/Search/permissions/lock
+fixes on top of v1.3.0 (reference-faithful layout/transitions, start-route
+setting) and v1.2.0 (merged PR #3, CI green).** v1.1.0 merged via PR #2 with
 green Android CI. v1.0.0 was verified
 end to end on 2026-12-16 (`assembleDebug`, `assembleRelease` with R8,
 `lintDebug` 0 errors, JVM unit tests, backend pytest + Docker build, all

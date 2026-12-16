@@ -45,6 +45,15 @@ data class CairnPreferences(
     val noiseSuppression: Boolean = true,
     val callerIdDisplay: String = "name_number",
     val vibrateOnCall: Boolean = true,
+    /**
+     * What Cairn should call the user in greetings. Blank until the user
+     * chooses a name (onboarding / My Profile / Settings); never hard-coded.
+     */
+    val profileName: String = "",
+    /** Default avatar when a contact has no photo: cairn | initials | custom. */
+    val avatarStyle: String = "cairn",
+    /** App-storage path of the user's custom default-avatar picture. */
+    val customAvatarPath: String? = null,
     /** Where Cairn opens on cold start: recents | contacts | home | dialpad. */
     val startRoute: String = "recents",
     /** Recent search queries, most recent first, capped at 12. */
@@ -92,6 +101,9 @@ class PreferencesRepository @Inject constructor(
             noiseSuppression = p[NOISE_SUPPRESSION] ?: true,
             callerIdDisplay = p[CALLER_ID_DISPLAY] ?: "name_number",
             vibrateOnCall = p[VIBRATE_ON_CALL] ?: true,
+            profileName = p[PROFILE_NAME] ?: "",
+            avatarStyle = p[AVATAR_STYLE] ?: "cairn",
+            customAvatarPath = p[CUSTOM_AVATAR_PATH],
             startRoute = p[START_ROUTE] ?: "recents",
             searchHistory = decodeSearchHistory(p[SEARCH_HISTORY]),
             backendBaseUrl = p[BACKEND_URL] ?: CairnPreferences.DEFAULT_BACKEND_URL,
@@ -136,6 +148,11 @@ class PreferencesRepository @Inject constructor(
     suspend fun setCallerIdDisplay(value: String) = edit { it[CALLER_ID_DISPLAY] = value }
     suspend fun setVibrateOnCall(on: Boolean) = edit { it[VIBRATE_ON_CALL] = on }
     suspend fun setStartRoute(route: String) = edit { it[START_ROUTE] = route }
+    suspend fun setProfileName(name: String) = edit { it[PROFILE_NAME] = name.trim() }
+    suspend fun setAvatarStyle(style: String) = edit { it[AVATAR_STYLE] = style }
+    suspend fun setCustomAvatarPath(path: String?) = edit {
+        if (path == null) it.remove(CUSTOM_AVATAR_PATH) else it[CUSTOM_AVATAR_PATH] = path
+    }
 
     /** Replace the whole search history (trimmed, de-duplicated, max 12). */
     suspend fun setSearchHistory(history: List<String>) = edit {
@@ -217,6 +234,9 @@ class PreferencesRepository @Inject constructor(
         private val NOISE_SUPPRESSION = booleanPreferencesKey("noise_suppression")
         private val CALLER_ID_DISPLAY = stringPreferencesKey("caller_id_display")
         private val VIBRATE_ON_CALL = booleanPreferencesKey("vibrate_on_call")
+        private val PROFILE_NAME = stringPreferencesKey("profile_name")
+        private val AVATAR_STYLE = stringPreferencesKey("avatar_style")
+        private val CUSTOM_AVATAR_PATH = stringPreferencesKey("custom_avatar_path")
         private val START_ROUTE = stringPreferencesKey("start_route")
         private val SEARCH_HISTORY = stringPreferencesKey("search_history")
         private val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")

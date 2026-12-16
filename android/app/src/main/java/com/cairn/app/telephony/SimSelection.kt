@@ -5,7 +5,6 @@ import android.annotation.SuppressLint
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
-import android.os.Build
 import android.telecom.PhoneAccountHandle
 import android.telecom.TelecomManager
 import android.telephony.SubscriptionManager
@@ -221,15 +220,16 @@ object SimSelection {
             if (slot < 0) null else id to slot
         }.toMap()
 
-    /** Whether we may read subscription/carrier details right now. */
+    /**
+     * Whether we may read subscription/carrier details right now.
+     * READ_PHONE_NUMBERS is deliberately not declared (v1.4.0), so this is
+     * READ_PHONE_STATE only; without it the SIM picker degrades to the
+     * system default account.
+     */
     fun hasPhoneStatePermission(context: Context): Boolean =
         ContextCompat.checkSelfPermission(
             context, Manifest.permission.READ_PHONE_STATE
-        ) == PackageManager.PERMISSION_GRANTED ||
-            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-                ContextCompat.checkSelfPermission(
-                    context, Manifest.permission.READ_PHONE_NUMBERS
-                ) == PackageManager.PERMISSION_GRANTED)
+        ) == PackageManager.PERMISSION_GRANTED
 }
 
 /**

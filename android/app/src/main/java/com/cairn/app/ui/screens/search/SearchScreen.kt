@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -31,6 +32,7 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -82,6 +84,7 @@ import com.cairn.app.ui.components.PillTabs
 import com.cairn.app.ui.components.callTypeColor
 import com.cairn.app.ui.components.callTypeIcon
 import com.cairn.app.ui.components.callTypeLabel
+import com.cairn.app.ui.components.imeAwareInsets
 import com.cairn.app.ui.components.pressScale
 import com.cairn.app.ui.components.rememberCairnPreferences
 import com.cairn.app.ui.theme.CairnColors
@@ -157,33 +160,34 @@ fun SearchScreen(
         onOpenCall(id)
     }
 
+    // Any query/tab/empty-state change jumps back to the top, so results
+    // (and the empty state) are never stranded off-screen above the fold.
+    val listState = rememberLazyListState()
+    LaunchedEffect(query, selectedTab, nothingFound) {
+        if (listState.layoutInfo.totalItemsCount > 0) {
+            runCatching { listState.scrollToItem(0) }
+        }
+    }
+
     Column(
         Modifier
             .fillMaxSize()
             .statusBarsPadding()
-            // Bottom pill sits above the keyboard when it is open, and
-            // above the navigation bar when it is not.
-            .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
             .padding(horizontal = 20.dp)
     ) {
-        AnimatedVisibility(
-            visible = searching,
-            enter = expandVertically(tween(280)) + fadeIn(tween(280)),
-            exit = shrinkVertically(tween(220)) + fadeOut(tween(180))
-        ) {
-            Column {
-                Spacer(Modifier.height(14.dp))
-                PillTabs(
-                    tabs = SearchTabs,
-                    selectedIndex = selectedTab,
-                    onSelect = { selectedTab = it }
-                )
-            }
-        }
+        // Filter tabs are always visible: appearing/disappearing tabs
+        // shifted the whole list and stranded the empty state (v1.3.0).
+        Spacer(Modifier.height(14.dp))
+        PillTabs(
+            tabs = SearchTabs,
+            selectedIndex = selectedTab,
+            onSelect = { selectedTab = it }
+        )
 
         LazyColumn(
+            state = listState,
             modifier = Modifier.weight(1f).fillMaxWidth(),
-            contentPadding = PaddingValues(top = 14.dp, bottom = 20.dp)
+            contentPadding = PaddingValues(top = 14.dp, bottom = 12.dp)
         ) {
             if (!searching) {
                 if (searchHistory.isNotEmpty()) {
@@ -195,6 +199,7 @@ fun SearchScreen(
                             Text(
                                 "Search History",
                                 style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.weight(1f)
                             )
                             IconButton(onClick = viewModel::clearSearchHistory) {
@@ -260,7 +265,11 @@ fun SearchScreen(
                                         modifier = Modifier.size(17.dp)
                                     )
                                     Spacer(Modifier.width(7.dp))
-                                    Text(example, style = MaterialTheme.typography.labelLarge)
+                                    Text(
+                                        example,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
                                 }
                             }
                         }
@@ -268,13 +277,19 @@ fun SearchScreen(
                 }
                 if (suggested.isEmpty() && searchHistory.isEmpty()) {
                     item(key = "blank-empty") {
-                        EmptyState(
-                            icon = Icons.Filled.Whatshot,
-                            title = "Search your whole phone life",
-                            message = "Names, numbers, dates, even \"calls longer " +
-                                "than 20 minutes\" — Cairn understands. Your " +
-                                "most-called people will appear here too."
-                        )
+                        Box(
+                            Modifier.fillParentMaxHeight(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            EmptyState(
+                                icon = Icons.Filled.Whatshot,
+                                title = "Search your whole phone life",
+                                message = "Names, numbers, dates, even \"calls longer " +
+                                    "than 20 minutes\" — Cairn understands. Your " +
+                                    "most-called people will appear here too.",
+                                compact = true
+                            )
+                        }
                     }
                 }
             } else {
@@ -351,20 +366,24 @@ fun SearchScreen(
                 }
                 if (nothingFound) {
                     item(key = "no-results") {
-                        EmptyState(
-                            icon = Icons.Filled.SearchOff,
-                            title = "No matches for “${query.trim()}”",
-                            message = when (selectedTab) {
-                                TAB_CONTACTS -> "No contact matches that. Try a first " +
-                                    "name, or switch to All to search calls too."
-                                TAB_MISSED -> "No missed calls in these results. " +
-                                    "Try “missed calls in March” to search deeper."
-                                else -> "Try a name, part of a number, or something " +
-                                    "like “outgoing this week”."
-                            },
-                            actionLabel = "Clear search",
-                            onAction = { viewModel.onQueryChange("") }
-                        )
+                        Box(
+                            Modifier.fillParentMaxHeight(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            EmptyState(
+                                icon = Icons.Filled.SearchOff,
+                                title = "No matches for “${query.trim()}”",
+                                message = when (selectedTab) {
+                                    TAB_CONTACTS -> "No contact matches that. Try a first " +
+                                        "name, or switch to All to search calls too."
+                                    TAB_MISSED -> "No missed calls in these results. " +
+                                        "Try “missed calls in March” to search deeper."
+                                    else -> "Try a name, part of a number, or something " +
+                                        "like “outgoing this week”."
+                                },
+                                compact = true
+                            )
+                        }
                     }
                 }
             }
@@ -373,7 +392,11 @@ fun SearchScreen(
         // Bottom search pill: back circle + field, above the keyboard.
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp)
+            modifier = Modifier.fillMaxWidth()
+                // IME padding lives on the bottom bar only (not the whole
+                // column), so the list above keeps its full height.
+                .windowInsetsPadding(imeAwareInsets(WindowInsets.navigationBars))
+                .padding(top = 8.dp, bottom = 12.dp)
         ) {
             val interaction = remember { MutableInteractionSource() }
             Surface(
@@ -398,9 +421,12 @@ fun SearchScreen(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(start = 20.dp, end = 8.dp)
+                    modifier = Modifier.fillMaxHeight().padding(start = 20.dp, end = 4.dp)
                 ) {
-                    Box(Modifier.weight(1f)) {
+                    Box(
+                        Modifier.weight(1f).fillMaxHeight(),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
                         if (query.isEmpty()) {
                             Text(
                                 "Search",
@@ -423,9 +449,17 @@ fun SearchScreen(
                             modifier = Modifier.fillMaxWidth().focusRequester(focusRequester)
                         )
                     }
-                    if (query.isNotEmpty()) {
-                        IconButton(onClick = { viewModel.onQueryChange("") }) {
-                            Icon(Icons.Filled.Close, contentDescription = "Clear search")
+                    // Fixed 48dp slot whether or not the X is showing, so
+                    // the field never jumps as typing starts/stops.
+                    Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                        if (query.isNotEmpty()) {
+                            IconButton(onClick = { viewModel.onQueryChange("") }) {
+                                Icon(
+                                    Icons.Filled.Close,
+                                    contentDescription = "Clear search",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
                 }
@@ -446,6 +480,7 @@ private fun HistoryChip(entry: String, onClick: () -> Unit) {
         Text(
             entry,
             style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp)
@@ -489,6 +524,7 @@ private fun ContactResultRow(contact: ContactSummary, onOpenContact: (Long) -> U
         Text(
             contact.displayName,
             style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)

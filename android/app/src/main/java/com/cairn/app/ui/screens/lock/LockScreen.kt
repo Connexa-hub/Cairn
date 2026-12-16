@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -68,7 +70,8 @@ fun LockScreen(onUnlocked: () -> Unit) {
     val authManager = remember(activity) {
         activity?.let { BiometricAuthManager(it, ContextCompat.getMainExecutor(it)) }
     }
-    val canAuthenticate = remember(authManager) { authManager?.canAuthenticate() ?: false }
+    val availability = remember(authManager) { authManager?.availability() }
+    val canAuthenticate = availability?.canAuthenticate ?: false
 
     var message by remember { mutableStateOf<String?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
@@ -86,6 +89,8 @@ fun LockScreen(onUnlocked: () -> Unit) {
     BackHandler { activity?.moveTaskToBack(true) }
 
     // Prompt automatically on entry, and again whenever the user taps Unlock.
+    // Leaving composition cancels this effect, which cancels collection and
+    // dismisses the system prompt (see BiometricAuthManager).
     LaunchedEffect(attempt, canAuthenticate) {
         if (!canAuthenticate || authManager == null) return@LaunchedEffect
         authManager.authenticate().collect { result ->
@@ -113,6 +118,8 @@ fun LockScreen(onUnlocked: () -> Unit) {
         Modifier
             .fillMaxSize()
             .background(Color.Black)
+            .statusBarsPadding()
+            .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 28.dp, vertical = 32.dp),
         verticalArrangement = Arrangement.Center,
@@ -202,11 +209,9 @@ fun LockScreen(onUnlocked: () -> Unit) {
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    "This device has no screen lock set up, so Cairn can't verify " +
-                        "it's you. Set a PIN, pattern, or password (and ideally a " +
-                        "fingerprint or face unlock) in your device settings, then " +
-                        "Cairn's lock will protect your archive. Until then, you " +
-                        "can continue without a lock.",
+                    (availability?.explanation
+                        ?: "Authentication isn't available on this device.") +
+                        " Until then, you can continue without a lock.",
                     style = MaterialTheme.typography.bodyLarge,
                     color = Color.White.copy(alpha = 0.8f),
                     textAlign = TextAlign.Center,

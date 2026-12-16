@@ -3,7 +3,10 @@ package com.cairn.app.ui.theme
 import android.os.Build
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
@@ -36,7 +39,7 @@ val CairnBlue = Color(0xFF2E7CF6)
 val CairnPurple = Color(0xFF8B5CF6)
 val CairnPink = Color(0xFFFF5C8A)
 
-private val DarkColors = darkColorScheme(
+internal val DarkColors = darkColorScheme(
     primary = CairnGreen, onPrimary = Color.Black,
     primaryContainer = Color(0xFF063D14), onPrimaryContainer = CairnGreenSoft,
     secondary = Color.White, onSecondary = Color.Black,
@@ -52,7 +55,7 @@ private val DarkColors = darkColorScheme(
     errorContainer = Color(0xFF4A0E0B), onErrorContainer = Color(0xFFFFC9C4)
 )
 
-private val LightColors = lightColorScheme(
+internal val LightColors = lightColorScheme(
     primary = CairnGreen, onPrimary = Color.Black,
     primaryContainer = CairnGreenSoft, onPrimaryContainer = Color(0xFF063D14),
     secondary = Color.Black, onSecondary = Color.White,
@@ -122,11 +125,19 @@ val CairnShapes = Shapes(
     extraLarge = RoundedCornerShape(40.dp)
 )
 
+/** Default-avatar style (cairn | initials | custom), provided by CairnTheme. */
+val LocalAvatarStyle = compositionLocalOf { "cairn" }
+
+/** Custom default-avatar picture path, provided by CairnTheme. */
+val LocalCustomAvatarPath = compositionLocalOf<String?> { null }
+
 @Composable
 fun CairnTheme(
     darkTheme: Boolean = true,
     dynamicColor: Boolean = false,
     accentColor: Color = CairnGreen,
+    avatarStyle: String = "cairn",
+    customAvatarPath: String? = null,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
@@ -143,5 +154,18 @@ fun CairnTheme(
         onPrimaryContainer = if (darkTheme) Color.White else Color.Black,
         tertiary = accentColor, onTertiary = onAccent
     )
-    MaterialTheme(colorScheme = colorScheme, typography = CairnTypography, shapes = CairnShapes, content = content)
+    // LocalContentColor must be provided explicitly: a bare MaterialTheme
+    // leaves it at its black default, so any Text/Icon without an explicit
+    // colour rendered black-on-black in dark mode (invisible contact names
+    // in v1.3.0). Providing onBackground makes the default content colour
+    // always contrast with the app background; Surfaces still override it
+    // with their own content colour for their children.
+    MaterialTheme(colorScheme = colorScheme, typography = CairnTypography, shapes = CairnShapes) {
+        CompositionLocalProvider(
+            LocalContentColor provides colorScheme.onBackground,
+            LocalAvatarStyle provides avatarStyle,
+            LocalCustomAvatarPath provides customAvatarPath,
+            content = content
+        )
+    }
 }

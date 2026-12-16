@@ -19,9 +19,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -80,6 +82,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import android.app.NotificationManager
+import android.os.Build
+import com.cairn.app.BuildConfig
 import com.cairn.app.data.preferences.CairnPreferences
 import com.cairn.app.data.preferences.PreferencesRepository
 import com.cairn.app.telephony.CallActions
@@ -87,6 +92,8 @@ import com.cairn.app.telephony.CallWallpaper
 import com.cairn.app.ui.components.CairnCard
 import com.cairn.app.ui.components.CairnHeader
 import com.cairn.app.ui.components.PillButton
+import com.cairn.app.ui.components.imeAwareInsets
+import com.cairn.app.worker.ArchiveSync
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -180,7 +187,30 @@ fun CallSettingsScreen(
 
     val roleLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
-    ) { isDefaultDialer = CallActions.isDefaultDialer(context) }
+    ) {
+        isDefaultDialer = CallActions.isDefaultDialer(context)
+        if (isDefaultDialer) ArchiveSync.enqueueSyncNow(context)
+    }
+
+    // Full-screen incoming-call intent (API 34+ can revoke it for
+    // non-calling apps; as the default dialer Cairn should keep it, but
+    // check honestly and deep-link to the system toggle if not).
+    var canUseFullScreenIntent by remember { mutableStateOf(true) }
+    fun refreshFullScreenIntent() {
+        canUseFullScreenIntent = if (Build.VERSION.SDK_INT >= 34) {
+            context.getSystemService(NotificationManager::class.java)
+                ?.canUseFullScreenIntent() ?: true
+        } else {
+            true
+        }
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) refreshFullScreenIntent()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val wallpaperLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -218,6 +248,35 @@ fun CallSettingsScreen(
         }
     }
 
+    // RECORD_AUDIO is asked contextually when auto-record is switched on,
+    // never in onboarding. Denied = toggle stays off, with a message.
+    val recordPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            viewModel.setAutoRecordCalls(true)
+            viewModel.showMessage(
+                "Auto-record on. Calls record from when they connect; " +
+                    "find recordings in each call's detail page."
+            )
+        } else {
+            viewModel.showMessage(
+                "Microphone permission denied — auto-record stays off. " +
+                    "You can still tap Record during a call to be asked again."
+            )
+        }
+    }
+    fun setAutoRecord(on: Boolean) {
+        when {
+            !on -> viewModel.setAutoRecordCalls(false)
+            com.cairn.app.telephony.CallRecorder.hasPermission(context) ->
+                viewModel.setAutoRecordCalls(true)
+            else -> recordPermissionLauncher.launch(
+                android.Manifest.permission.RECORD_AUDIO
+            )
+        }
+    }
+
     var startRoutePickerOpen by remember { mutableStateOf(false) }
     var simPickerOpen by remember { mutableStateOf(false) }
     var callerIdPickerOpen by remember { mutableStateOf(false) }
@@ -229,7 +288,7 @@ fun CallSettingsScreen(
         Modifier
             .fillMaxSize()
             .statusBarsPadding()
-            .navigationBarsPadding()
+            .windowInsetsPadding(imeAwareInsets(WindowInsets.navigationBars))
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 20.dp)
     ) {
@@ -280,15 +339,32 @@ fun CallSettingsScreen(
                 SettingsToggleRow(
                     icon = Icons.Default.RecordVoiceOver,
                     title = "Auto-record Calls",
-                    subtitle = if (preferences.autoRecordCalls) "On" else "Off",
+                    subtitle = if (preferences.autoRecordCalls) {
+                        "On — records when a call connects"
+                    } else {
+                        "Off — or tap Record during a call"
+                    },
                     checked = preferences.autoRecordCalls,
-                    onCheckedChange = viewModel::setAutoRecordCalls,
-                    explanation = "Honest limit: modern Android blocks apps from recording " +
-                        "the other side of a cellular call, and many carriers/regions " +
-                        "restrict recording by law. Cairn will never fake a recording — " +
-                        "this preference records your intent, and Cairn only saves audio " +
-                        "where your device and carrier genuinely allow it. Check your " +
-                        "local consent rules before recording anyone."
+                    onCheckedChange = ::setAutoRecord,
+                    explanation = "Real recording, honest limits. Android gives no app " +
+                        "a direct tap on the cellular audio stream, so Cairn records " +
+                        "through the voice-communication path (microphone fallback). " +
+                        "Your side is clear; the other side may be quiet — " +
+                        "speakerphone helps a lot — and results vary by phone and " +
+                        "carrier. Recordings are saved privately in Cairn and listed " +
+                        "in each call's detail page, where you can play, share, or " +
+                        "delete them.\n\n" +
+                        "Consent: recording laws differ by place, and some require " +
+                        "everyone on the call to agree. Check your local rules and " +
+                        "tell the other person where required — you are responsible " +
+                        "for how you use recordings.\n\n" +
+                        "Why not like Truecaller? Apps that record on modern Android " +
+                        "use this same microphone path, system/privileged placement, " +
+                        "or an accessibility service. Cairn deliberately does not " +
+                        "use an accessibility service: it would trigger Android's " +
+                        "restricted-settings flow for sideloaded builds and is a " +
+                        "lot of trust to ask for. If that trade-off ever becomes " +
+                        "worth it, it will be an explicit opt-in, never a surprise."
                 )
                 SettingsDivider()
                 SettingsToggleRow(
@@ -478,6 +554,32 @@ fun CallSettingsScreen(
                             .onFailure { openSystem(intent) }
                     }
                 }
+                if (Build.VERSION.SDK_INT >= 34) {
+                    SettingsDivider()
+                    SettingsNavRow(
+                        icon = Icons.Default.PhoneAndroid,
+                        title = "Full-screen incoming calls",
+                        subtitle = if (canUseFullScreenIntent) {
+                            "Incoming calls can take over the screen"
+                        } else {
+                            "Android is blocking the full-screen call screen — tap to allow it"
+                        },
+                        value = if (canUseFullScreenIntent) "Allowed" else "Blocked"
+                    ) {
+                        if (!canUseFullScreenIntent) {
+                            openSystem(
+                                Intent(
+                                    Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+                                    Uri.parse("package:${context.packageName}")
+                                )
+                            )
+                        } else {
+                            viewModel.showMessage(
+                                "Full-screen incoming calls are allowed."
+                            )
+                        }
+                    }
+                }
                 SettingsDivider()
                 SettingsNavRow(
                     icon = Icons.Default.Tune,
@@ -592,7 +694,7 @@ fun CallSettingsScreen(
                     }
                     Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = CircleShape) {
                         Text(
-                            "v1.3.0",
+                            "v${BuildConfig.VERSION_NAME}",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)

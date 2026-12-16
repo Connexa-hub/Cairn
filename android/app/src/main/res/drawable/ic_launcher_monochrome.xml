@@ -1,16 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Monochrome (themed-icon) version of the v1.4 Cairn mark. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M54,26 C60,26 65,30 65,35 C65,40 60,43 54,43 C48,43 43,40 43,35 C43,30 48,26 54,26 Z" />
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M54,45 C63,45 70,50 70,56 C70,62 63,65 54,65 C45,65 38,62 38,56 C38,50 45,45 54,45 Z" />
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M54,67 C66,67 76,72 76,78 C76,84 66,87 54,87 C42,87 32,84 32,78 C32,72 42,67 54,67 Z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M48.6,31.5 a5.4,5.4 0 1 0 10.8,0 a5.4,5.4 0 1 0 -10.8,0 Z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M44.2,40.5 h19.5 a4.3,4.3 0 0 1 0,8.6 h-19.5 a4.3,4.3 0 0 1 0,-8.6 Z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M37.8,52.9 h32.4 a4.3,4.3 0 0 1 0,8.6 h-32.4 a4.3,4.3 0 0 1 0,-8.6 Z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M31.3,65.3 h45.4 a4.3,4.3 0 0 1 0,8.6 h-45.4 a4.3,4.3 0 0 1 0,-8.6 Z" />
 </vector>

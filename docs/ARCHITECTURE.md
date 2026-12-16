@@ -318,9 +318,27 @@ secrets, Render deployment, on-device testing with real data, Play Store
 submission, instrumented (on-device) tests, and polish such as heatmap
 chart rendering. See `RELEASE.md` for the exact remaining steps.
 
+**1.4.0 (device-test fixes):** `CairnTheme` provides `LocalContentColor`
+from `onBackground` (names were black-on-black in dark mode); insets on
+onboarding/lock/permissions and IME-aware editor/detail/settings;
+time-aware greeting with a user-chosen `profileName` (onboarding/My
+Profile/Settings, blank = no name) and full date; Search list-state
+reset, always-visible filter tabs, centred compact empty state, IME
+padding on the bottom pill only; role-first permissions with deferred
+call-log prompt and unused permissions removed from the manifest; lock
+gates the session (allowlisted external routes stashed while locked,
+elapsedRealtime auto-lock, authenticate-to-toggle in Security).
+Animated onboarding illustrations/page transforms and animated-gradient
+home cards; new stacked-stones launcher icon; call recording via
+VOICE_COMMUNICATION with MIC fallback in `CallRecorder` (auto-record on
+ACTIVE in the in-call service + manual Record button, files+sidecar
+metadata in `filesDir/recordings/`, playback/share/delete in call
+detail; no accessibility service); call screen is Infinix/iPhone-style: clear contact-photo/wallpaper/custom-avatar backdrop or blue-grey gradient with gradient-masked frosted lower layer, no avatar/glowing icon, name/number|carrier/timer/feature pill, labelled control grid, speaker|end|keypad;
+default-avatar style (cairn/initials/custom) provided through
+`CairnTheme` composition locals, contact photo always wins.
 **1.3.0 (reference-faithful layout/transition pass, start-route setting) on top of 1.2.0 (merged PR #3):** compact bottom-left pill + round action button, All|Missed underline tabs, no-scrim sliding dialpad sheet, status-bar insets fixed. **1.2.0 (Recents|Contacts tabs, SIM selection, native editor, dual settings, themes/accent, flagship call screen) on top of 1.1.0 (merged PR #2):**
 full black/white/green redesign of every screen, dialer with T9 search,
 default-phone-app (telecom) integration, home-screen widget, grouped
 contacts/history/detail, and `PhoneGrouping` unit tests. Version is
-1.3.0 / versionCode 4. Signing, Render deployment, and any Play listing
+1.4.0 / versionCode 6. Signing, Render deployment, and any Play listing
 remain owner steps — none of them are done.
