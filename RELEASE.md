@@ -136,25 +136,29 @@ On a real device (a debug or debug-signed APK is fine for this):
 ## 6. Deploy the backend (optional)
 
 No separate "artifact" step needed here — Render builds the Docker image
-itself directly from your GitHub repo:
+itself directly from your GitHub repo (`backend/Dockerfile`). The app is
+preconfigured with `https://cairn-backup-backend.onrender.com/`; users
+never enter a URL, they just sign up/sign in under **Settings → Backup**.
 
-1. [render.com](https://render.com) → **New → Blueprint** → connect the
-   same GitHub repo. Render defaults to looking for `render.yaml` at the
-   repo root — since this repo keeps it at `backend/render.yaml`
-   alongside `android/` and `docs/`, set **Blueprint Path** to
-   `backend/render.yaml` on the setup screen.
-2. Set the `JWT_SECRET` secret in the Render dashboard (`openssl rand -hex
-   32` for a real value).
-3. Deploy. Every push to `main` that touches `backend/` triggers a fresh
-   Render deploy automatically (that's Render's default GitHub
-   integration behavior once connected — no extra workflow needed).
-4. Confirm it's alive: `curl https://<your-service>.onrender.com/health`
-   should return `{"status":"ok"}`.
-5. Point the Android app at it: in the app, **Settings → Backup**, set the
-   backend URL to your real Render HTTPS URL and save (it is stored on
-   device; the compiled-in default is a placeholder). Then register/sign
-   in from the same screen and run a create-and-upload + restore cycle to
-   verify end to end.
+If the Render service already exists and is connected to GitHub (the
+current setup), there is nothing to create: confirm its name is
+`cairn-backup-backend`, its root directory is `backend` (or Dockerfile
+path `backend/Dockerfile`), **Auto-Deploy** is on, and `JWT_SECRET` /
+`DATABASE_URL` are set in the dashboard. Every push to `main` then
+redeploys automatically.
+
+For a fresh setup instead: [render.com](https://render.com) →
+**New → Blueprint** → connect the same GitHub repo and set
+**Blueprint Path** to `backend/render.yaml` (it deliberately does not
+live at the repo root), then set the `JWT_SECRET` secret when prompted
+(`openssl rand -hex 32` for a real value). Full detail, including the
+free-Postgres durability/expiry warning, is in `backend/README.md`.
+
+Confirm it's alive: `curl https://cairn-backup-backend.onrender.com/health`
+should return `{"status":"ok"}` (first request after idle can be slow
+on the free tier — retry). Then register/sign in from the app's
+**Settings → Backup** screen and run a create-and-upload + restore
+cycle to verify end to end.
 
 ## What "done" looks like
 

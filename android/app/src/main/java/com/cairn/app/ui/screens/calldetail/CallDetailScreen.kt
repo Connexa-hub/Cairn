@@ -24,6 +24,8 @@ import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -60,6 +62,7 @@ import com.cairn.app.domain.PhoneGrouping
 import com.cairn.app.telephony.CallActions
 import com.cairn.app.telephony.CallRecorder
 import com.cairn.app.telephony.rememberCallLauncher
+import com.cairn.app.ui.components.ContactPickerSheet
 import com.cairn.app.ui.components.WhatsAppRoundAction
 import com.cairn.app.ui.components.CairnAvatar
 import com.cairn.app.ui.components.CairnCard
@@ -85,10 +88,14 @@ fun CallDetailScreen(
     callId: Long,
     onBack: () -> Unit,
     onOpenContact: (Long) -> Unit,
+    onCreateContact: (String) -> Unit = {},
+    onAddToExistingContact: (Long, String) -> Unit = { _, _ -> },
     viewModel: CallDetailViewModel = hiltViewModel()
 ) {
     val call by viewModel.call.collectAsStateWithLifecycle(initialValue = null)
     val contact by viewModel.contact.collectAsStateWithLifecycle(initialValue = null)
+    val allContacts by viewModel.contacts.collectAsStateWithLifecycle(initialValue = emptyList())
+    var showContactPicker by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val launchCall = rememberCallLauncher()
 
@@ -240,6 +247,45 @@ fun CallDetailScreen(
                     )
                 }
 
+                // Unknown number: saving it is the most important action
+                // on this screen, so it gets a prominent card, not a menu.
+                if (contact == null && c.contactId == null &&
+                    c.rawNumber.isNotBlank()
+                ) {
+                    Spacer(Modifier.height(24.dp))
+                    CairnCard {
+                        Text(
+                            "Not in your contacts",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "Save ${c.rawNumber} so Cairn shows a name " +
+                                "next time they call.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        PillButton(
+                            text = "Create new contact",
+                            icon = Icons.Filled.PersonAdd,
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = { onCreateContact(c.rawNumber) }
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        PillButton(
+                            text = "Add to existing contact",
+                            icon = Icons.Filled.Groups,
+                            containerColor =
+                                MaterialTheme.colorScheme.surfaceContainerHighest,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = { showContactPicker = true }
+                        )
+                    }
+                }
+
                 Spacer(Modifier.height(24.dp))
                 SectionHeader("Details")
                 Spacer(Modifier.height(10.dp))
@@ -319,6 +365,18 @@ fun CallDetailScreen(
                 Spacer(Modifier.height(28.dp))
             }
         }
+    }
+
+    if (showContactPicker && call != null) {
+        ContactPickerSheet(
+            number = call!!.rawNumber,
+            contacts = allContacts,
+            onDismiss = { showContactPicker = false },
+            onPick = { picked ->
+                showContactPicker = false
+                onAddToExistingContact(picked.id, call!!.rawNumber)
+            }
+        )
     }
 }
 

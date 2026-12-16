@@ -147,6 +147,7 @@ fun TimelineScreen(
     onOpenSettings: () -> Unit = {},
     onOpenHome: () -> Unit = {},
     onAddContact: (String) -> Unit = {},
+    onAddToExistingContact: (Long, String) -> Unit = { _, _ -> },
     dialpadVisible: Boolean = false,
     onDialpadVisibleChange: (Boolean) -> Unit = {},
     viewModel: TimelineViewModel = hiltViewModel()
@@ -154,6 +155,7 @@ fun TimelineScreen(
     val typeFilter by viewModel.typeFilter.collectAsStateWithLifecycle()
     val history = viewModel.history.collectAsLazyPagingItems()
     val groups by viewModel.groups.collectAsStateWithLifecycle()
+    val allContacts by viewModel.contacts.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     val clipboard = LocalClipboardManager.current
@@ -166,6 +168,7 @@ fun TimelineScreen(
 
     var sheetCall by remember { mutableStateOf<CallSummary?>(null) }
     var groupPickCall by remember { mutableStateOf<CallSummary?>(null) }
+    var addToExistingCall by remember { mutableStateOf<CallSummary?>(null) }
     // NavHost owns the toggle button; sync both ways so tapping it again
     // slides the sheet back down.
     var showDialpad by rememberSaveable { mutableStateOf(false) }
@@ -527,9 +530,13 @@ fun TimelineScreen(
                     }
                 }
                 if (call.contactId == null) {
-                    SheetOption(Icons.Filled.PersonAdd, "Add to contacts") {
+                    SheetOption(Icons.Filled.PersonAdd, "Create new contact") {
                         dismiss()
                         onAddContact(call.rawNumber)
+                    }
+                    SheetOption(Icons.Filled.Groups, "Add to existing contact") {
+                        sheetCall = null
+                        addToExistingCall = call
                     }
                 }
                 if (sims.size >= 2) {
@@ -547,6 +554,19 @@ fun TimelineScreen(
                 }
             }
         }
+    }
+
+    // ---- Add-to-existing-contact picker ----
+    addToExistingCall?.let { call ->
+        com.cairn.app.ui.components.ContactPickerSheet(
+            number = call.rawNumber,
+            contacts = allContacts,
+            onDismiss = { addToExistingCall = null },
+            onPick = { picked ->
+                addToExistingCall = null
+                onAddToExistingContact(picked.id, call.rawNumber)
+            }
+        )
     }
 
     // ---- Add-to-group picker ----

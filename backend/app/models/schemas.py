@@ -4,7 +4,8 @@ from pydantic import BaseModel, EmailStr, Field, field_validator
 
 
 class _EmailRequest(BaseModel):
-    email: EmailStr
+    # 254 is the maximum length of a valid email address (RFC 5321 path).
+    email: EmailStr = Field(max_length=254)
 
     @field_validator("email", mode="after")
     @classmethod
@@ -15,12 +16,19 @@ class _EmailRequest(BaseModel):
         return value.strip().lower()
 
 
+# bcrypt only consumes the first 72 bytes (see app/core/security.py), so
+# anything far beyond that is pointless to accept; 128 chars is a sane cap
+# that also bounds hashing cost per request. Same cap on login so the two
+# endpoints agree on what a password can look like.
+_PASSWORD_MAX_LENGTH = 128
+
+
 class RegisterRequest(_EmailRequest):
-    password: str = Field(min_length=8)
+    password: str = Field(min_length=8, max_length=_PASSWORD_MAX_LENGTH)
 
 
 class LoginRequest(_EmailRequest):
-    password: str
+    password: str = Field(min_length=1, max_length=_PASSWORD_MAX_LENGTH)
 
 
 class TokenResponse(BaseModel):

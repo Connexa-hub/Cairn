@@ -22,12 +22,17 @@ def hash_password(password: str) -> str:
 
 def verify_password(plain: str, hashed: str) -> bool:
     truncated = plain.encode("utf-8")[:_BCRYPT_MAX_BYTES]
-    return bcrypt.checkpw(truncated, hashed.encode("utf-8"))
+    try:
+        return bcrypt.checkpw(truncated, hashed.encode("utf-8"))
+    except ValueError:
+        # Malformed stored hash — treat as a failed login, never a 500.
+        return False
 
 
 def create_access_token(subject: str) -> str:
-    expire = datetime.now(timezone.utc) + timedelta(minutes=settings.access_token_expire_minutes)
-    payload = {"sub": subject, "exp": expire}
+    now = datetime.now(timezone.utc)
+    expire = now + timedelta(minutes=settings.access_token_expire_minutes)
+    payload = {"sub": subject, "iat": now, "exp": expire}
     return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
 
 

@@ -33,9 +33,9 @@ object AppModule {
     @Provides
     @Singleton
     fun provideOkHttpClient(): OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)   // backups can be large
-        .writeTimeout(60, TimeUnit.SECONDS)
+        .connectTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(90, TimeUnit.SECONDS)   // backups can be large; service may cold-start
+        .writeTimeout(90, TimeUnit.SECONDS)
         // Deliberately no logging/analytics interceptors.
         .build()
 

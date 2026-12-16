@@ -395,6 +395,11 @@ fun CairnNavHost(
                     onAddContact = { number ->
                         navController.navigateSingleTop(Routes.editor(number = number))
                     },
+                    onAddToExistingContact = { contactId, number ->
+                        navController.navigateSingleTop(
+                            Routes.editor(contactId = contactId, number = number)
+                        )
+                    },
                     dialpadVisible = recentsDialpadVisible,
                     onDialpadVisibleChange = { recentsDialpadVisible = it }
                 )
@@ -506,7 +511,15 @@ fun CairnNavHost(
                 CallDetailScreen(
                     callId = callId,
                     onBack = { navController.popBackStack() },
-                    onOpenContact = { id -> navController.navigateSingleTop(Routes.contactDetail(id)) }
+                    onOpenContact = { id -> navController.navigateSingleTop(Routes.contactDetail(id)) },
+                    onCreateContact = { number ->
+                        navController.navigateSingleTop(Routes.editor(number = number))
+                    },
+                    onAddToExistingContact = { contactId, number ->
+                        navController.navigateSingleTop(
+                            Routes.editor(contactId = contactId, number = number)
+                        )
+                    }
                 )
             }
 

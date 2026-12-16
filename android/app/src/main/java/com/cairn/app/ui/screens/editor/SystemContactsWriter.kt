@@ -4,6 +4,7 @@ import android.content.ContentProviderOperation
 import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.provider.ContactsContract
 import android.provider.ContactsContract.CommonDataKinds.Email
 import android.provider.ContactsContract.CommonDataKinds.GroupMembership
@@ -21,13 +22,99 @@ import java.io.File
  * own editor stay in sync with the system address book. Never opens the
  * stock editor. All failures are returned, not thrown, so the Cairn DB save
  * (which happens first) is never lost because the provider said no.
+ *
+ * New contacts are tried against several account candidates in order:
+ * the device-local account, a null (device-local) account, then accounts
+ * that already hold contacts on this phone. Some OEM providers (notably
+ * Transsion/Infinix) reject or silently hide raw contacts created with a
+ * null account, which is exactly the "can't save to the system" failure
+ * this ordering + retry fixes.
  */
 object SystemContactsWriter {
 
     sealed interface Result {
         /** [lookupKey] is the system contact's lookup key after the write. */
-        data class Success(val lookupKey: String?) : Result
+        data class Success(val lookupKey: String?, val rawId: Long? = null) : Result
         data class Failure(val message: String) : Result
+    }
+
+    /** An account a new raw contact could be created under. */
+    data class AccountCandidate(
+        val accountName: String?,
+        val accountType: String?,
+        val existingContacts: Int = 0
+    )
+
+    /**
+     * Order account candidates for a new contact: device-local first
+     * (explicit local account, then null), then sync accounts that already
+     * hold the most contacts. SIM and app-private accounts that can't be
+     * written through the provider are excluded. Pure + unit-tested.
+     */
+    fun orderAccountCandidates(
+        localAccount: AccountCandidate?,
+        existingAccounts: List<AccountCandidate>
+    ): List<AccountCandidate> {
+        val blocked = listOf("sim", "whatsapp", "telegram", "signal")
+        val usable = existingAccounts.filter { candidate ->
+            val type = candidate.accountType?.lowercase().orEmpty()
+            type.isNotEmpty() && blocked.none { type.contains(it) }
+        }.sortedWith(
+            compareByDescending<AccountCandidate> {
+                it.accountType == "com.google"
+            }.thenByDescending { it.existingContacts }
+        )
+        val ordered = mutableListOf<AccountCandidate>()
+        if (localAccount != null &&
+            (localAccount.accountName != null || localAccount.accountType != null)
+        ) {
+            ordered += localAccount
+        }
+        ordered += AccountCandidate(null, null)
+        usable.forEach { candidate ->
+            if (ordered.none {
+                    it.accountName == candidate.accountName &&
+                        it.accountType == candidate.accountType
+                }
+            ) {
+                ordered += candidate
+            }
+        }
+        return ordered
+    }
+
+    private fun accountCandidates(context: Context): List<AccountCandidate> {
+        // getLocalAccountName/Type need API 30+; older devices fall
+        // through to the null-account + existing-account candidates.
+        val local = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                AccountCandidate(
+                    RawContacts.getLocalAccountName(context),
+                    RawContacts.getLocalAccountType(context)
+                )
+            }.getOrNull()
+        } else {
+            null
+        }
+        val existing = mutableListOf<AccountCandidate>()
+        runCatching {
+            context.contentResolver.query(
+                RawContacts.CONTENT_URI,
+                arrayOf(RawContacts.ACCOUNT_NAME, RawContacts.ACCOUNT_TYPE),
+                "${RawContacts.DELETED} = 0",
+                null, null
+            )?.use { cursor ->
+                val counts = mutableMapOf<Pair<String?, String?>, Int>()
+                while (cursor.moveToNext()) {
+                    val key = cursor.getString(0) to cursor.getString(1)
+                    counts[key] = (counts[key] ?: 0) + 1
+                }
+                counts.forEach { (key, count) ->
+                    existing += AccountCandidate(key.first, key.second, count)
+                }
+            }
+        }
+        return orderAccountCandidates(local, existing)
     }
 
     fun write(
@@ -35,11 +122,46 @@ object SystemContactsWriter {
         draft: ContactDraft,
         existingLookupKey: String?
     ): Result {
+        val existingRawId = existingLookupKey?.takeIf { it.isNotBlank() }
+            ?.let { runCatching { rawContactIdForLookup(context, it) }.getOrNull() }
+
+        // Existing contact: one attempt against its raw contact.
+        // New contact: try each account candidate until the provider
+        // accepts one (OEM providers differ on null-account inserts).
+        val candidates: List<AccountCandidate?> =
+            if (existingRawId != null) listOf(null) else accountCandidates(context)
+        var lastFailure: Result.Failure? = null
+        for (candidate in candidates) {
+            when (val result = attemptWrite(context, draft, existingRawId, candidate)) {
+                is Result.Success -> {
+                    // Best-effort extras: favorite star + group memberships.
+                    // Separate batches so an OEM quirk can't roll back the
+                    // main write.
+                    result.rawId?.let { rawId ->
+                        runCatching { setStarred(context, rawId, draft.isFavorite) }
+                        runCatching { syncGroups(context, rawId, draft.cleanGroups) }
+                    }
+                    return Result.Success(
+                        result.lookupKey ?: existingLookupKey
+                    )
+                }
+                is Result.Failure -> lastFailure = result
+            }
+        }
+        return lastFailure ?: Result.Failure(
+            "Saved in Cairn, but your phone's contacts app wouldn't accept " +
+                "the contact. Tap Save again to retry."
+        )
+    }
+
+    private fun attemptWrite(
+        context: Context,
+        draft: ContactDraft,
+        existingRawId: Long?,
+        candidate: AccountCandidate?
+    ): Result {
         return try {
             val resolver = context.contentResolver
-            val existingRawId = existingLookupKey?.takeIf { it.isNotBlank() }
-                ?.let { rawContactIdForLookup(context, it) }
-
             val ops = ArrayList<ContentProviderOperation>()
             val rawIdRef: Int // index of the raw-contact insert op, or -1
             if (existingRawId != null) {
@@ -68,8 +190,12 @@ object SystemContactsWriter {
             } else {
                 rawIdRef = ops.size
                 ops += ContentProviderOperation.newInsert(RawContacts.CONTENT_URI)
-                    .withValue(RawContacts.ACCOUNT_TYPE, null)
-                    .withValue(RawContacts.ACCOUNT_NAME, null)
+                    .withValue(RawContacts.ACCOUNT_TYPE, candidate?.accountType)
+                    .withValue(RawContacts.ACCOUNT_NAME, candidate?.accountName)
+                    .withValue(
+                        RawContacts.AGGREGATION_MODE,
+                        RawContacts.AGGREGATION_MODE_DEFAULT
+                    )
                     .build()
             }
 
@@ -123,17 +249,17 @@ object SystemContactsWriter {
                 ?.let { ContentUris.parseId(it) }
                 ?: return Result.Failure("System contacts didn't return the new contact.")
 
-            // Best-effort extras: favorite star + group memberships. These
-            // use separate batches so an OEM provider quirk can't roll back
-            // the main write.
-            runCatching { setStarred(context, rawId, draft.isFavorite) }
-            runCatching { syncGroups(context, rawId, draft.cleanGroups) }
-
-            Result.Success(lookupKeyForRawContact(context, rawId) ?: existingLookupKey)
+            Result.Success(lookupKeyForRawContact(context, rawId), rawId)
         } catch (e: SecurityException) {
-            Result.Failure("Contacts permission was denied, so this only saved in Cairn.")
+            Result.Failure(
+                "Contacts permission was denied, so this only saved in " +
+                    "Cairn. Allow contacts access, then tap Save again."
+            )
         } catch (e: Exception) {
-            Result.Failure("Saved in Cairn, but system contacts sync failed: ${e.message ?: "unknown error"}")
+            Result.Failure(
+                "Saved in Cairn, but your phone's contacts app wouldn't " +
+                    "accept it yet. Tap Save again to retry."
+            )
         }
     }
 

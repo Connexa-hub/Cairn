@@ -17,6 +17,10 @@ services:
     dockerfilePath: ./Dockerfile
     dockerContext: .
     healthCheckPath: /health
+    # Redeploy automatically on every push to the connected branch
+    # (main). For a service created manually in the dashboard instead of
+    # via this blueprint, the equivalent toggle is Settings → Auto-Deploy.
+    autoDeploy: true
     envVars:
       - key: JWT_SECRET
         sync: false          # set manually in the Render dashboard — never commit this
@@ -32,6 +36,12 @@ services:
         value: "50"
       - key: ACCESS_TOKEN_EXPIRE_MINUTES
         value: "10080"
+      # Auth rate limit: attempts per IP+email per window, on
+      # /auth/login and /auth/register (see app/core/rate_limit.py).
+      - key: AUTH_RATE_LIMIT_ATTEMPTS
+        value: "10"
+      - key: AUTH_RATE_LIMIT_WINDOW_SECONDS
+        value: "300"
     # No `disk:` block — free-tier web services don't support persistent disks.
     # Encrypted backup blobs are stored as bytea rows in Postgres instead
     # (see app/models/models.py — Backup.data), which IS persistent on the

@@ -1,11 +1,14 @@
 package com.cairn.app.ui.screens.backup
 
 import android.os.Build
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.cairn.app.data.backup.BackupMeta
 import com.cairn.app.data.backup.BackupRepository
+import com.cairn.app.data.backup.RestoreSummary
 import com.cairn.app.data.preferences.PreferencesRepository
+import com.cairn.app.data.security.BackupException
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -21,7 +24,8 @@ data class BackupUiState(
     val localBackups: List<File> = emptyList(),
     val remoteBackups: List<BackupMeta> = emptyList(),
     val signedInEmail: String? = null,
-    val backendBaseUrl: String = "",
+    /** Decrypted + validated backup awaiting the user's confirmation. */
+    val pendingRestore: RestoreSummary? = null,
     /** Set after a successful restore: UI must restart the process. */
     val restoreComplete: Boolean = false
 )
@@ -35,6 +39,8 @@ class BackupViewModel @Inject constructor(
     private val _state = MutableStateFlow(BackupUiState())
     val state: StateFlow<BackupUiState> = _state.asStateFlow()
 
+    private var prepared: BackupRepository.PreparedRestore? = null
+
     init { refresh() }
 
     fun refresh() = viewModelScope.launch {
@@ -42,97 +48,155 @@ class BackupViewModel @Inject constructor(
         _state.update {
             it.copy(
                 localBackups = backupRepository.listLocalBackups(),
-                signedInEmail = prefs.authEmail,
-                backendBaseUrl = prefs.backendBaseUrl
+                signedInEmail = prefs.authEmail
             )
         }
     }
 
-    private fun run(statusWhileBusy: String, block: suspend () -> String) = viewModelScope.launch {
-        _state.update { it.copy(busy = true, status = statusWhileBusy) }
-        try {
-            val result = block()
-            _state.update { it.copy(busy = false, status = result) }
-        } catch (e: Exception) {
-            _state.update { it.copy(busy = false, status = "Failed: ${e.message ?: e.javaClass.simpleName}") }
+    /**
+     * Run [block] with busy/status handling. Only plain-language messages
+     * ever reach the UI — raw exception text can contain key material.
+     */
+    private fun run(statusWhileBusy: String, block: suspend () -> String) =
+        viewModelScope.launch {
+            _state.update { it.copy(busy = true, status = statusWhileBusy) }
+            try {
+                val result = block()
+                _state.update { it.copy(busy = false, status = result) }
+            } catch (e: BackupException) {
+                _state.update { it.copy(busy = false, status = e.userMessage) }
+            } catch (e: Exception) {
+                Log.e(TAG, "backup op failed: ${e.javaClass.simpleName}")
+                _state.update {
+                    it.copy(
+                        busy = false,
+                        status = "Something went wrong, so Cairn didn't " +
+                            "change anything. Try again."
+                    )
+                }
+            }
+            refresh()
         }
-        refresh()
-    }
 
-    fun createLocalBackup(passphrase: String) {
+    fun createLocalBackup(passphrase: String, onDone: () -> Unit = {}) {
         if (passphrase.length < 8) {
-            _state.update { it.copy(status = "Use a backup passphrase of at least 8 characters") }
+            _state.update {
+                it.copy(status = "Use a backup passphrase of at least 8 characters.")
+            }
             return
         }
         run("Creating encrypted backup…") {
             val file = backupRepository.createEncryptedBackup(passphrase.toCharArray())
-            "Backup created: ${file.name} (${file.length() / 1024} KB)"
+            onDone()
+            "Backup created (${file.length() / 1024} KB). It includes your " +
+                "contacts, notes, tags, call history, recordings and settings."
         }
     }
 
-    fun restoreLocalBackup(file: File, passphrase: String) {
+    /** Phase 1 of restore: decrypt + validate, then show the summary. */
+    fun prepareRestore(file: File, passphrase: String) {
         if (passphrase.isBlank()) {
-            _state.update { it.copy(status = "Enter the backup passphrase to restore") }
+            _state.update { it.copy(status = "Enter the backup passphrase to restore.") }
             return
         }
+        run("Opening backup…") {
+            prepared?.let { backupRepository.cancelPreparedRestore(it) }
+            val result = backupRepository.prepareRestore(file, passphrase.toCharArray())
+            prepared = result
+            _state.update { it.copy(pendingRestore = result.summary) }
+            "Backup opened — check the details, then confirm the restore."
+        }
+    }
+
+    fun confirmRestore() {
+        val pending = prepared ?: return
         run("Restoring backup…") {
-            backupRepository.restoreEncryptedBackup(file, passphrase.toCharArray())
-            _state.update { it.copy(restoreComplete = true) }
+            backupRepository.applyPreparedRestore(pending)
+            prepared = null
+            _state.update { it.copy(pendingRestore = null, restoreComplete = true) }
             "Restore complete — restarting Cairn…"
         }
     }
 
+    fun cancelRestore() {
+        prepared?.let { backupRepository.cancelPreparedRestore(it) }
+        prepared = null
+        _state.update {
+            it.copy(pendingRestore = null, status = "Restore cancelled. Nothing changed.")
+        }
+    }
+
     fun deleteLocalBackup(file: File) = run("Deleting…") {
-        if (backupRepository.deleteLocalBackup(file)) "Deleted ${file.name}" else "Could not delete ${file.name}"
+        if (backupRepository.deleteLocalBackup(file)) "Backup deleted."
+        else "Couldn't delete that backup."
     }
 
-    fun saveBackendUrl(url: String) = run("Saving backend URL…") {
-        val trimmed = url.trim()
-        require(trimmed.startsWith("https://")) { "Backend URL must start with https://" }
-        preferences.setBackendBaseUrl(trimmed)
-        "Backend URL saved"
-    }
+    fun register(email: String, password: String) =
+        run("Creating your Cairn account… (the service may take a few seconds to wake)") {
+            "Account created — signed in as ${backupRepository.register(email, password)}"
+        }
 
-    fun register(email: String, password: String) = run("Creating account on your backend…") {
-        "Signed in as ${backupRepository.register(email, password)}"
-    }
-
-    fun login(email: String, password: String) = run("Signing in…") {
-        "Signed in as ${backupRepository.login(email, password)}"
-    }
+    fun login(email: String, password: String) =
+        run("Signing in… (the service may take a few seconds to wake)") {
+            "Signed in as ${backupRepository.login(email, password)}"
+        }
 
     fun signOut() = run("Signing out…") {
         backupRepository.signOut()
         _state.update { it.copy(remoteBackups = emptyList()) }
-        "Signed out"
+        "Signed out. Your local backups stay on this phone."
     }
 
-    fun uploadLatest(passphrase: String) {
+    fun uploadLatest(passphrase: String, onDone: () -> Unit = {}) {
         if (passphrase.length < 8) {
-            _state.update { it.copy(status = "Use a backup passphrase of at least 8 characters") }
+            _state.update {
+                it.copy(status = "Use a backup passphrase of at least 8 characters.")
+            }
             return
         }
-        run("Creating and uploading encrypted backup…") {
+        run("Backing up to your account…") {
             val file = backupRepository.createEncryptedBackup(passphrase.toCharArray())
-            val meta = backupRepository.uploadBackup(file, Build.MODEL ?: "Android device")
-            "Uploaded ${meta.filename} (${meta.sizeBytes / 1024} KB) — ciphertext only"
+            val meta = backupRepository.uploadBackup(
+                file, Build.MODEL ?: "Android device"
+            )
+            onDone()
+            "Backed up to your account (${meta.sizeBytes / 1024} KB). " +
+                "Only the encrypted file was uploaded."
         }
     }
 
-    fun listRemote() = run("Fetching remote backups…") {
+    fun listRemote() = run("Checking your account backups…") {
         val remote = backupRepository.listRemoteBackups()
         _state.update { it.copy(remoteBackups = remote) }
-        if (remote.isEmpty()) "No backups on your backend yet" else "${remote.size} backup(s) on your backend"
+        if (remote.isEmpty()) "No backups on your account yet."
+        else "${remote.size} backup(s) on your account."
     }
 
-    fun downloadRemote(meta: BackupMeta) = run("Downloading ${meta.filename}…") {
-        val file = backupRepository.downloadBackup(meta.id)
-        "Downloaded to ${file.name} — enter its passphrase and tap Restore"
+    /** Download a cloud backup, then run the normal restore flow on it. */
+    fun downloadAndPrepareRestore(meta: BackupMeta, passphrase: String) {
+        if (passphrase.isBlank()) {
+            _state.update { it.copy(status = "Enter the backup passphrase to restore.") }
+            return
+        }
+        run("Downloading backup from your account…") {
+            val file = backupRepository.downloadBackup(meta.id)
+            prepared?.let { backupRepository.cancelPreparedRestore(it) }
+            val result = backupRepository.prepareRestore(file, passphrase.toCharArray())
+            prepared = result
+            _state.update { it.copy(pendingRestore = result.summary) }
+            "Backup downloaded and opened — check the details, then confirm."
+        }
     }
 
-    fun deleteRemote(meta: BackupMeta) = run("Deleting remote backup…") {
+    fun deleteRemote(meta: BackupMeta) = run("Deleting…") {
         backupRepository.deleteRemoteBackup(meta.id)
-        _state.update { s -> s.copy(remoteBackups = s.remoteBackups.filter { it.id != meta.id }) }
-        "Deleted ${meta.filename} from your backend"
+        _state.update { s ->
+            s.copy(remoteBackups = s.remoteBackups.filter { it.id != meta.id })
+        }
+        "Backup deleted from your account."
+    }
+
+    private companion object {
+        const val TAG = "CairnBackup"
     }
 }

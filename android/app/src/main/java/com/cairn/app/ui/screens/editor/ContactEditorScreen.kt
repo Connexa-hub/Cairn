@@ -105,6 +105,8 @@ class ContactEditorViewModel @Inject constructor(
     private val contactId: Long = savedStateHandle.get<Long>("contactId") ?: 0L
     private val initialNumber: String = savedStateHandle.get<String>("number").orEmpty()
     private var androidLookupKey: String? = null
+    /** Set once the Cairn-side save succeeds, so a retry updates, not duplicates. */
+    private var savedId: Long? = null
 
     private val _state = MutableStateFlow(EditorUiState())
     val state: StateFlow<EditorUiState> = _state.asStateFlow()
@@ -130,6 +132,21 @@ class ContactEditorViewModel @Inject constructor(
                             firstName = contact.firstName ?: splitFirst,
                             lastName = contact.lastName ?: splitLast,
                             numbers = numbers.map { EditorField(it.number, it.label) }
+                                .let { existing ->
+                                    // "Add to existing contact": append the
+                                    // new number if it isn't already there.
+                                    val digits = initialNumber.filter { it.isDigit() }
+                                    if (initialNumber.isNotBlank() &&
+                                        existing.none {
+                                            it.value.filter { ch -> ch.isDigit() }
+                                                .endsWith(digits.takeLast(9))
+                                        }
+                                    ) {
+                                        existing + EditorField(initialNumber, "mobile")
+                                    } else {
+                                        existing
+                                    }
+                                }
                                 .ifEmpty { listOf(EditorField(label = "mobile")) },
                             emails = emails.map { EditorField(it.address, it.label) },
                             addresses = addresses.map {
@@ -198,7 +215,7 @@ class ContactEditorViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 val id = contactRepository.saveContact(
-                    existingId = contactId.takeIf { it > 0 },
+                    existingId = savedId ?: contactId.takeIf { it > 0 },
                     displayName = draft.displayName,
                     firstName = draft.firstName,
                     lastName = draft.lastName,
@@ -211,6 +228,7 @@ class ContactEditorViewModel @Inject constructor(
                     tagNames = draft.cleanGroups,
                     note = draft.notes
                 )
+                savedId = id
                 var message: String? = null
                 if (writeContactsGranted) {
                     when (val result = withContext(Dispatchers.IO) {
@@ -228,13 +246,19 @@ class ContactEditorViewModel @Inject constructor(
                     message = "Saved in Cairn. Allow contacts access to also sync " +
                         "with your phone's address book."
                 }
+                // Only leave the editor on a clean save. If system sync
+                // failed, stay here with the message so Save can be
+                // retried (the Cairn copy is already safe).
                 _state.value = _state.value.copy(
-                    saving = false, savedContactId = id, message = message
+                    saving = false,
+                    savedContactId = if (message == null) id else null,
+                    message = message
                 )
             } catch (e: Exception) {
                 _state.value = _state.value.copy(
                     saving = false,
-                    message = "Couldn't save: ${e.message ?: "unknown error"}"
+                    message = "Couldn't save that contact. Check the " +
+                        "details and try again."
                 )
             }
         }
@@ -271,9 +295,13 @@ fun ContactEditorScreen(
         context, Manifest.permission.WRITE_CONTACTS
     ) == PackageManager.PERMISSION_GRANTED
 
+    // READ+WRITE together: saving needs WRITE, and finding the right
+    // account to save under (device vs Google) needs READ.
     val writePermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted -> viewModel.save(granted) }
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { result ->
+        viewModel.save(result[Manifest.permission.WRITE_CONTACTS] == true)
+    }
 
     LaunchedEffect(state.message) {
         state.message?.let {
@@ -534,7 +562,12 @@ fun ContactEditorScreen(
                     enabled = !state.saving,
                     onClick = {
                         if (hasWritePermission()) viewModel.save(true)
-                        else writePermissionLauncher.launch(Manifest.permission.WRITE_CONTACTS)
+                        else writePermissionLauncher.launch(
+                                arrayOf(
+                                    Manifest.permission.READ_CONTACTS,
+                                    Manifest.permission.WRITE_CONTACTS
+                                )
+                            )
                     },
                     modifier = Modifier.fillMaxWidth()
                 )
