@@ -1,6 +1,7 @@
 package com.cairn.app.ui.theme
 
 import android.os.Build
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
@@ -11,105 +12,118 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-// True AMOLED black (not #121212) — saves real power on OLED and grounds
-// the whole palette. Deliberately not "generic Material dark theme" grey.
-private val CairnBlack = Color(0xFF000000)
-private val CairnSurface = Color(0xFF0C0C0D)
-private val CairnSurfaceElevated = Color(0xFF19191B)
-private val CairnHairline = Color(0xFF2A2A2D) // thin-stroke outlines, Nothing-OS style
-
-// Signature accent: a warm ember tone, not a generic Google purple/blue and
-// not a direct lift of any competitor's brand color (Truecaller blue/green,
-// Cash App green). Ties into the brand concept — warm light on stone.
-private val CairnEmber = Color(0xFFFF7A33)
-private val CairnEmberDim = Color(0xFFB85A26)
-private val CairnEmberSoft = Color(0xFFFFC9A3)
-
-// Stone neutrals for text — warm-tinted off-whites/greys rather than pure
-// grey, matching the "cairn" material concept.
-private val CairnStone = Color(0xFFEDEAE6)
-private val CairnStoneMuted = Color(0xFF9A9591)
-
-private val CairnDanger = Color(0xFFFF5C5C)   // missed calls
-private val CairnSuccess = Color(0xFF3DDC84)  // incoming/connected — deliberately far from Ember on the wheel
+/**
+ * Cairn 1.1 design language: confident black/white blocks, one vivid green,
+ * huge tight typography and pill geometry everywhere. Inspired by the
+ * *feel* of modern money apps (bold, friendly, thumb-first) without copying
+ * any brand's assets or identity.
+ */
+val CairnGreen = Color(0xFF00D632)
+val CairnGreenDeep = Color(0xFF00A826)
+val CairnGreenSoft = Color(0xFFB8F5C8)
+val CairnBlack = Color(0xFF000000)
+val CairnInk = Color(0xFF0A0A0A)
+val CairnCardDark = Color(0xFF161616)
+val CairnCardDark2 = Color(0xFF1F1F1F)
+val CairnHairlineDark = Color(0xFF2B2B2B)
+val CairnPaper = Color(0xFFF4F4F2)
+val CairnMutedDark = Color(0xFFA3A3A3)
+val CairnMutedLight = Color(0xFF6B6B6B)
+val CairnDanger = Color(0xFFFF3B30)
+val CairnAmber = Color(0xFFFFB800)
+val CairnBlue = Color(0xFF2E7CF6)
+val CairnPurple = Color(0xFF8B5CF6)
+val CairnPink = Color(0xFFFF5C8A)
 
 private val DarkColors = darkColorScheme(
-    primary = CairnEmber,
-    onPrimary = Color.Black,
-    secondary = CairnEmberSoft,
-    background = CairnBlack,
-    onBackground = CairnStone,
-    surface = CairnSurface,
-    onSurface = CairnStone,
-    surfaceVariant = CairnSurfaceElevated,
-    onSurfaceVariant = CairnStoneMuted,
-    outline = CairnHairline,
-    error = CairnDanger
+    primary = CairnGreen, onPrimary = Color.Black,
+    primaryContainer = Color(0xFF063D14), onPrimaryContainer = CairnGreenSoft,
+    secondary = Color.White, onSecondary = Color.Black,
+    secondaryContainer = CairnCardDark2, onSecondaryContainer = Color.White,
+    tertiary = CairnBlue, onTertiary = Color.White,
+    background = CairnBlack, onBackground = Color.White,
+    surface = CairnInk, onSurface = Color.White,
+    surfaceVariant = CairnCardDark, onSurfaceVariant = CairnMutedDark,
+    surfaceContainer = CairnCardDark, surfaceContainerHigh = CairnCardDark2,
+    surfaceContainerHighest = Color(0xFF2A2A2A),
+    outline = CairnHairlineDark, outlineVariant = CairnHairlineDark,
+    error = CairnDanger, onError = Color.White,
+    errorContainer = Color(0xFF4A0E0B), onErrorContainer = Color(0xFFFFC9C4)
 )
 
 private val LightColors = lightColorScheme(
-    primary = CairnEmberDim,
-    onPrimary = Color.White,
-    secondary = CairnEmber,
-    error = CairnDanger
+    primary = CairnGreen, onPrimary = Color.Black,
+    primaryContainer = CairnGreenSoft, onPrimaryContainer = Color(0xFF063D14),
+    secondary = Color.Black, onSecondary = Color.White,
+    secondaryContainer = Color(0xFFE8E8E6), onSecondaryContainer = Color.Black,
+    tertiary = CairnBlue, onTertiary = Color.White,
+    background = CairnPaper, onBackground = Color.Black,
+    surface = Color.White, onSurface = Color.Black,
+    surfaceVariant = Color(0xFFECECEA), onSurfaceVariant = CairnMutedLight,
+    surfaceContainer = Color.White, surfaceContainerHigh = Color(0xFFF0F0EE),
+    surfaceContainerHighest = Color(0xFFE4E4E1),
+    outline = Color(0xFFD8D8D4), outlineVariant = Color(0xFFE2E2DF),
+    error = CairnDanger, onError = Color.White,
+    errorContainer = Color(0xFFFFE3E0), onErrorContainer = Color(0xFF7A1008)
 )
 
 object CairnColors {
+    val green = CairnGreen
+    val greenDeep = CairnGreenDeep
     val danger = CairnDanger
-    val success = CairnSuccess
-    val accent = CairnEmber
-    val accentDim = CairnEmberDim
-    val accentSoft = CairnEmberSoft
-    val hairline = CairnHairline
-    val stoneMuted = CairnStoneMuted
-
-    // Cash-App-style flat color blocks for quick-action tiles — each tile
-    // gets its own confident, distinct flat color rather than one repeated
-    // accent, while staying inside the same warm/muted family so nothing
-    // clashes with the ember signature color.
-    val tileContacts = Color(0xFF3A6B8A)
-    val tileTimeline = Color(0xFF4A8A6B)
-    val tileStats = Color(0xFF8A5A3A)
-    val tileFavorites = CairnEmber
-    val tileBackup = Color(0xFF6B5A8A)
+    val success = CairnGreen
+    val amber = CairnAmber
+    val blue = CairnBlue
+    val purple = CairnPurple
+    val pink = CairnPink
+    val accent = CairnGreen
+    val accentDim = CairnGreenDeep
+    val accentSoft = CairnGreenSoft
+    val hairline = CairnHairlineDark
+    val stoneMuted = CairnMutedDark
+    val tileContacts = CairnGreen
+    val tileTimeline = CairnBlue
+    val tileStats = CairnAmber
+    val tileFavorites = CairnPink
+    val tileBackup = CairnPurple
+    val avatarPalette = listOf(
+        Color(0xFF00D632), Color(0xFF2E7CF6), Color(0xFFFF5C8A),
+        Color(0xFFFFB800), Color(0xFF8B5CF6), Color(0xFF00B8A9),
+        Color(0xFFFF6B35), Color(0xFF3D5AFE), Color(0xFFD81B60),
+        Color(0xFF00897B), Color(0xFF7CB342), Color(0xFF5E35B1)
+    )
 }
 
-// System font for now (no bundled variable font asset) — but pushed toward
-// a more considered, branded feel via deliberate letter-spacing rather than
-// stock Material defaults everywhere.
 private val CairnFont = FontFamily.Default
 
 val CairnTypography = Typography(
-    displayLarge = TextStyle(fontFamily = CairnFont, fontWeight = FontWeight.Bold, fontSize = 42.sp, letterSpacing = (-1).sp),
-    headlineMedium = TextStyle(fontFamily = CairnFont, fontWeight = FontWeight.SemiBold, fontSize = 24.sp, letterSpacing = (-0.3).sp),
-    titleLarge = TextStyle(fontFamily = CairnFont, fontWeight = FontWeight.SemiBold, fontSize = 20.sp),
-    titleMedium = TextStyle(fontFamily = CairnFont, fontWeight = FontWeight.Medium, fontSize = 16.sp),
+    displayLarge = TextStyle(fontFamily = CairnFont, fontWeight = FontWeight.ExtraBold, fontSize = 52.sp, lineHeight = 54.sp, letterSpacing = (-1.5).sp),
+    displayMedium = TextStyle(fontFamily = CairnFont, fontWeight = FontWeight.ExtraBold, fontSize = 40.sp, lineHeight = 42.sp, letterSpacing = (-1).sp),
+    headlineLarge = TextStyle(fontFamily = CairnFont, fontWeight = FontWeight.ExtraBold, fontSize = 32.sp, lineHeight = 36.sp, letterSpacing = (-0.8).sp),
+    headlineMedium = TextStyle(fontFamily = CairnFont, fontWeight = FontWeight.Bold, fontSize = 26.sp, lineHeight = 30.sp, letterSpacing = (-0.5).sp),
+    headlineSmall = TextStyle(fontFamily = CairnFont, fontWeight = FontWeight.Bold, fontSize = 22.sp, lineHeight = 26.sp),
+    titleLarge = TextStyle(fontFamily = CairnFont, fontWeight = FontWeight.Bold, fontSize = 20.sp, lineHeight = 24.sp),
+    titleMedium = TextStyle(fontFamily = CairnFont, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, lineHeight = 22.sp),
+    titleSmall = TextStyle(fontFamily = CairnFont, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 20.sp),
     bodyLarge = TextStyle(fontFamily = CairnFont, fontWeight = FontWeight.Normal, fontSize = 16.sp, lineHeight = 22.sp),
     bodyMedium = TextStyle(fontFamily = CairnFont, fontWeight = FontWeight.Normal, fontSize = 14.sp, lineHeight = 20.sp),
-    // Nothing-OS-style tracked-out uppercase label — used for section
-    // headers ("RECENT ACTIVITY") instead of plain sentence-case Material
-    // defaults, which is a big part of what reads as "generic" otherwise.
-    labelSmall = TextStyle(fontFamily = CairnFont, fontWeight = FontWeight.Medium, fontSize = 12.sp, letterSpacing = 1.6.sp)
+    bodySmall = TextStyle(fontFamily = CairnFont, fontWeight = FontWeight.Normal, fontSize = 12.5.sp, lineHeight = 17.sp),
+    labelLarge = TextStyle(fontFamily = CairnFont, fontWeight = FontWeight.Bold, fontSize = 15.sp),
+    labelMedium = TextStyle(fontFamily = CairnFont, fontWeight = FontWeight.SemiBold, fontSize = 13.sp),
+    labelSmall = TextStyle(fontFamily = CairnFont, fontWeight = FontWeight.Bold, fontSize = 11.5.sp, letterSpacing = 1.2.sp)
 )
 
-// Rounded, soft-depth geometry — larger radii than stock Material for a
-// premium, confident feel closer to Cash App's card language.
 val CairnShapes = Shapes(
-    extraSmall = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
-    small = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
-    medium = androidx.compose.foundation.shape.RoundedCornerShape(22.dp),
-    large = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
-    extraLarge = androidx.compose.foundation.shape.RoundedCornerShape(36.dp)
+    extraSmall = RoundedCornerShape(10.dp),
+    small = RoundedCornerShape(16.dp),
+    medium = RoundedCornerShape(24.dp),
+    large = RoundedCornerShape(32.dp),
+    extraLarge = RoundedCornerShape(40.dp)
 )
 
 @Composable
 fun CairnTheme(
-    darkTheme: Boolean = true, // app defaults to AMOLED dark regardless of system, user can override in Appearance
-    // Defaults OFF, not on: Material You's dynamicDarkColorScheme() silently
-    // overrides Cairn's entire designed palette with colors auto-generated
-    // from the device wallpaper on API 31+, which is what was actually
-    // causing the app to look like generic stock Material instead of a
-    // deliberately designed product. Real opt-in toggle lives in Appearance.
+    darkTheme: Boolean = true,
     dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
@@ -120,11 +134,5 @@ fun CairnTheme(
         darkTheme -> DarkColors
         else -> LightColors
     }
-
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = CairnTypography,
-        shapes = CairnShapes,
-        content = content
-    )
+    MaterialTheme(colorScheme = colorScheme, typography = CairnTypography, shapes = CairnShapes, content = content)
 }

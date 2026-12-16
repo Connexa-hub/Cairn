@@ -2,7 +2,7 @@ package com.cairn.app.ui.screens.dashboard
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.cairn.app.data.local.entity.ContactEntity
+import com.cairn.app.data.local.dao.ContactSummary
 import com.cairn.app.data.repository.CallLogRepository
 import com.cairn.app.data.repository.ContactRepository
 import com.cairn.app.data.repository.DashboardStats
@@ -19,6 +19,11 @@ data class DashboardUiState(
     val loading: Boolean = true,
     val stats: DashboardStats? = null,
     val mostContactedName: String? = null,
+    /** Rich version of the most-contacted person: photo, number, call count. */
+    val mostContacted: ContactSummary? = null,
+    val contactCount: Int = 0,
+    val favoritesCount: Int = 0,
+    val missedTotal: Int = 0,
     val error: String? = null
 )
 
@@ -38,17 +43,21 @@ class DashboardViewModel @Inject constructor(
             _uiState.value = _uiState.value.copy(loading = true, error = null)
             try {
                 val stats = callLogRepository.dashboardStats()
-                val contactName = stats.mostContactedContactId?.let { id ->
-                    var name: String? = null
-                    contactRepository.contact(id).collectLatestOnce { c: ContactEntity? ->
-                        name = c?.displayName
+                // frequent(1) is the most-contacted person with photo/number
+                // attached; fall back to a plain name lookup if it is empty.
+                val mostContacted = contactRepository.frequent(1).first().firstOrNull()
+                val mostContactedName = mostContacted?.displayName
+                    ?: stats.mostContactedContactId?.let { id ->
+                        contactRepository.contact(id).first()?.displayName
                     }
-                    name
-                }
                 _uiState.value = DashboardUiState(
                     loading = false,
                     stats = stats,
-                    mostContactedName = contactName,
+                    mostContactedName = mostContactedName,
+                    mostContacted = mostContacted,
+                    contactCount = contactRepository.summaries().first().size,
+                    favoritesCount = contactRepository.favoriteSummaries().first().size,
+                    missedTotal = callLogRepository.missedCountSince(0L).first(),
                     error = null
                 )
             } catch (e: CancellationException) {
@@ -61,9 +70,4 @@ class DashboardViewModel @Inject constructor(
             }
         }
     }
-}
-
-/** Small helper: take the first emission of a Flow without pulling in extra deps. */
-private suspend fun <T> kotlinx.coroutines.flow.Flow<T>.collectLatestOnce(action: suspend (T) -> Unit) {
-    action(this.first())
 }

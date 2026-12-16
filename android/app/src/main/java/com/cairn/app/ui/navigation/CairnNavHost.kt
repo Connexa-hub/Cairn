@@ -1,14 +1,25 @@
 package com.cairn.app.ui.navigation
 
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
+import androidx.compose.animation.*
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Dialpad
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.People
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -16,14 +27,17 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.cairn.app.data.preferences.CairnPreferences
 import com.cairn.app.data.preferences.PreferencesRepository
+import com.cairn.app.ui.components.pressScale
 import com.cairn.app.ui.screens.appearance.AppearanceScreen
 import com.cairn.app.ui.screens.archive.ArchiveExplorerScreen
 import com.cairn.app.ui.screens.backup.BackupScreen
@@ -32,6 +46,7 @@ import com.cairn.app.ui.screens.contactdetail.ContactDetailScreen
 import com.cairn.app.ui.screens.contacts.ContactsScreen
 import com.cairn.app.ui.screens.dashboard.DashboardScreen
 import com.cairn.app.ui.screens.dbhealth.DatabaseHealthScreen
+import com.cairn.app.ui.screens.dialer.DialerScreen
 import com.cairn.app.ui.screens.favorites.FavoritesScreen
 import com.cairn.app.ui.screens.home.HomeScreen
 import com.cairn.app.ui.screens.lock.LockScreen
@@ -46,6 +61,7 @@ import com.cairn.app.ui.screens.timeline.TimelineScreen
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
+import java.net.URLEncoder
 import javax.inject.Inject
 
 object Routes {
@@ -69,23 +85,22 @@ object Routes {
     const val SECURITY = "security"
     const val APPEARANCE = "appearance"
     const val DB_HEALTH = "db_health"
+    const val DIALER = "dialer?number={number}"
 
     fun contactDetail(id: Long) = "contact/$id"
     fun callDetail(id: Long) = "call/$id"
+    fun dialer(number: String = "") =
+        "dialer?number=" + URLEncoder.encode(number, "UTF-8")
 }
 
-/**
- * Routes where auto-lock must never interrupt: the lock screen itself, the
- * first-run flow, and the system permission dialog (which backgrounds the
- * activity while it's up, exactly like the biometric prompt's device-PIN
- * fallback does from LOCK).
- */
 private val AUTO_LOCK_EXEMPT_ROUTES = setOf(
-    Routes.SPLASH,
-    Routes.ONBOARDING,
-    Routes.PERMISSIONS,
-    Routes.PERMISSIONS_SETTINGS,
-    Routes.LOCK
+    Routes.SPLASH, Routes.ONBOARDING, Routes.PERMISSIONS,
+    Routes.PERMISSIONS_SETTINGS, Routes.LOCK
+)
+
+/** Top-level tabs that show the floating pill navigation. */
+private val MAIN_ROUTES = setOf(
+    Routes.HOME, Routes.CONTACTS, Routes.TIMELINE, Routes.DASHBOARD
 )
 
 @HiltViewModel
@@ -93,7 +108,6 @@ class CairnNavViewModel @Inject constructor(
     private val preferencesRepository: PreferencesRepository
 ) : ViewModel() {
     val preferences: Flow<CairnPreferences> = preferencesRepository.preferences
-
     fun setOnboardingDone() {
         viewModelScope.launch { preferencesRepository.setOnboardingDone(true) }
     }
@@ -103,25 +117,35 @@ private fun NavHostController.navigateSingleTop(route: String) {
     navigate(route) { launchSingleTop = true }
 }
 
+private fun NavHostController.navigateTab(route: String) {
+    navigate(route) {
+        popUpTo(graph.findStartDestination().id) { saveState = true }
+        launchSingleTop = true
+        restoreState = true
+    }
+}
+
 @Composable
 fun CairnNavHost(
     navController: NavHostController = rememberNavController(),
-    viewModel: CairnNavViewModel = hiltViewModel()
+    viewModel: CairnNavViewModel = hiltViewModel(),
+    /** Route requested by an external intent (dialer/widget), if any. */
+    initialRoute: String? = null
 ) {
-    // Null until DataStore emits, so splash routing never guesses from defaults.
     val preferences by viewModel.preferences
         .collectAsStateWithLifecycle(initialValue = null)
     var splashFinished by remember { mutableStateOf(false) }
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = backStackEntry?.destination?.route
 
-    // Splash routing: first run -> onboarding; returning user with the lock
-    // on -> lock screen; otherwise straight home.
     LaunchedEffect(splashFinished, preferences) {
         val prefs = preferences ?: return@LaunchedEffect
         if (!splashFinished) return@LaunchedEffect
         if (navController.currentDestination?.route != Routes.SPLASH) return@LaunchedEffect
         val destination = when {
             !prefs.onboardingDone -> Routes.ONBOARDING
-            prefs.lockEnabled -> Routes.LOCK
+            prefs.lockEnabled && initialRoute == null -> Routes.LOCK
+            initialRoute != null -> initialRoute
             else -> Routes.HOME
         }
         navController.navigate(destination) {
@@ -130,38 +154,32 @@ fun CairnNavHost(
         }
     }
 
-    // Auto-lock: remember when the app leaves the foreground; on return, if
-    // the configured timeout has elapsed, go to the lock screen. A timeout
-    // of 0 minutes means "immediately" (any backgrounding locks). Locking
-    // clears the stack back to HOME with LOCK on top, and the lock screen
-    // swallows Back (see LockScreen), so archive content is never reachable
-    // without unlocking.
+    // External intents arriving while already running (onNewIntent).
+    LaunchedEffect(initialRoute) {
+        val route = initialRoute ?: return@LaunchedEffect
+        val current = navController.currentDestination?.route
+        if (current != null && current != Routes.SPLASH && current != route) {
+            navController.navigateSingleTop(route)
+        }
+    }
+
     val latestPreferences by rememberUpdatedState(preferences)
     val lifecycleOwner = LocalLifecycleOwner.current
     var backgroundedAt by remember { mutableLongStateOf(0L) }
     DisposableEffect(lifecycleOwner, navController) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_STOP -> {
-                    backgroundedAt = System.currentTimeMillis()
-                }
+                Lifecycle.Event.ON_STOP -> backgroundedAt = System.currentTimeMillis()
                 Lifecycle.Event.ON_START -> {
                     val prefs = latestPreferences
                     val since = backgroundedAt
                     backgroundedAt = 0L
-                    val currentRoute = navController.currentDestination?.route
-                    if (prefs != null &&
-                        since != 0L &&
-                        prefs.onboardingDone &&
-                        prefs.lockEnabled &&
-                        currentRoute != null &&
-                        currentRoute !in AUTO_LOCK_EXEMPT_ROUTES &&
-                        System.currentTimeMillis() - since >=
-                        prefs.autoLockMinutes * 60_000L
+                    val route = navController.currentDestination?.route
+                    if (prefs != null && since != 0L && prefs.onboardingDone &&
+                        prefs.lockEnabled && route != null &&
+                        route !in AUTO_LOCK_EXEMPT_ROUTES &&
+                        System.currentTimeMillis() - since >= prefs.autoLockMinutes * 60_000L
                     ) {
-                        // Clear everything above HOME so the lock screen sits
-                        // directly on it; unlocking then pops LOCK and reuses
-                        // HOME (singleTop), leaving a clean [HOME] stack.
                         navController.navigate(Routes.LOCK) {
                             popUpTo(Routes.HOME) { inclusive = false }
                             launchSingleTop = true
@@ -175,160 +193,279 @@ fun CairnNavHost(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    NavHost(navController = navController, startDestination = Routes.SPLASH) {
-
-        composable(Routes.SPLASH) {
-            SplashScreen(onFinished = { splashFinished = true })
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        bottomBar = {
+            AnimatedVisibility(
+                visible = currentRoute in MAIN_ROUTES,
+                enter = slideInVertically(tween(320)) { it } + fadeIn(tween(320)),
+                exit = slideOutVertically(tween(240)) { it } + fadeOut(tween(240))
+            ) {
+                FloatingPillNav(
+                    currentRoute = currentRoute,
+                    onHome = { navController.navigateTab(Routes.HOME) },
+                    onContacts = { navController.navigateTab(Routes.CONTACTS) },
+                    onDialer = { navController.navigateSingleTop(Routes.dialer()) },
+                    onHistory = { navController.navigateTab(Routes.TIMELINE) },
+                    onDashboard = { navController.navigateTab(Routes.DASHBOARD) }
+                )
+            }
         }
+    ) { padding ->
+        NavHost(
+            navController = navController,
+            startDestination = Routes.SPLASH,
+            modifier = Modifier.padding(bottom = if (currentRoute in MAIN_ROUTES) padding.calculateBottomPadding() else 0.dp),
+            enterTransition = {
+                slideInHorizontally(tween(300)) { it / 4 } + fadeIn(tween(300)) +
+                    scaleIn(tween(300), initialScale = 0.98f)
+            },
+            exitTransition = { fadeOut(tween(200)) + scaleOut(tween(200), targetScale = 0.99f) },
+            popEnterTransition = {
+                slideInHorizontally(tween(300)) { -it / 4 } + fadeIn(tween(300))
+            },
+            popExitTransition = {
+                slideOutHorizontally(tween(240)) { it / 4 } + fadeOut(tween(240))
+            }
+        ) {
+            composable(Routes.SPLASH) { SplashScreen(onFinished = { splashFinished = true }) }
 
-        composable(Routes.ONBOARDING) {
-            OnboardingScreen(onDone = {
-                viewModel.setOnboardingDone()
-                navController.navigate(Routes.PERMISSIONS) {
-                    popUpTo(Routes.ONBOARDING) { inclusive = true }
-                    launchSingleTop = true
-                }
-            })
-        }
+            composable(Routes.ONBOARDING) {
+                OnboardingScreen(onDone = {
+                    viewModel.setOnboardingDone()
+                    navController.navigate(Routes.PERMISSIONS) {
+                        popUpTo(Routes.ONBOARDING) { inclusive = true }
+                        launchSingleTop = true
+                    }
+                })
+            }
 
-        // First-run permissions: proceed to HOME, clearing the entry flow.
-        composable(Routes.PERMISSIONS) {
-            PermissionsScreen(onGranted = {
-                navController.navigate(Routes.HOME) {
-                    popUpTo(Routes.PERMISSIONS) { inclusive = true }
-                    launchSingleTop = true
-                }
-            })
-        }
+            composable(Routes.PERMISSIONS) {
+                PermissionsScreen(onGranted = {
+                    navController.navigate(Routes.HOME) {
+                        popUpTo(Routes.PERMISSIONS) { inclusive = true }
+                        launchSingleTop = true
+                    }
+                })
+            }
 
-        // Permissions re-entry from Settings: just come back.
-        composable(Routes.PERMISSIONS_SETTINGS) {
-            PermissionsScreen(onGranted = { navController.popBackStack() })
-        }
+            composable(Routes.PERMISSIONS_SETTINGS) {
+                PermissionsScreen(onGranted = { navController.popBackStack() })
+            }
 
-        composable(Routes.LOCK) {
-            LockScreen(onUnlocked = {
-                // Pop LOCK (inclusive) and land on HOME. Cold start stack is
-                // [LOCK] -> [HOME]; auto-lock stack is [HOME, LOCK] -> [HOME]
-                // via singleTop reuse.
-                navController.navigate(Routes.HOME) {
-                    popUpTo(Routes.LOCK) { inclusive = true }
-                    launchSingleTop = true
-                }
-            })
-        }
+            composable(Routes.LOCK) {
+                LockScreen(onUnlocked = {
+                    navController.navigate(Routes.HOME) {
+                        popUpTo(Routes.LOCK) { inclusive = true }
+                        launchSingleTop = true
+                    }
+                })
+            }
 
-        composable(Routes.HOME) {
-            HomeScreen(
-                onOpenSearch = { navController.navigateSingleTop(Routes.SEARCH) },
-                onOpenContacts = { navController.navigateSingleTop(Routes.CONTACTS) },
-                onOpenTimeline = { navController.navigateSingleTop(Routes.TIMELINE) },
-                onOpenDashboard = { navController.navigateSingleTop(Routes.DASHBOARD) },
-                onOpenFavorites = { navController.navigateSingleTop(Routes.FAVORITES) },
-                onOpenBackup = { navController.navigateSingleTop(Routes.BACKUP) },
-                onOpenSettings = { navController.navigateSingleTop(Routes.SETTINGS) },
-                onOpenTags = { navController.navigateSingleTop(Routes.TAGS) },
-                onOpenArchive = { navController.navigateSingleTop(Routes.ARCHIVE) },
-                onOpenContact = { id ->
-                    navController.navigateSingleTop(Routes.contactDetail(id))
+            composable(Routes.HOME) {
+                HomeScreen(
+                    onOpenSearch = { navController.navigateSingleTop(Routes.SEARCH) },
+                    onOpenContacts = { navController.navigateTab(Routes.CONTACTS) },
+                    onOpenTimeline = { navController.navigateTab(Routes.TIMELINE) },
+                    onOpenDashboard = { navController.navigateTab(Routes.DASHBOARD) },
+                    onOpenFavorites = { navController.navigateSingleTop(Routes.FAVORITES) },
+                    onOpenBackup = { navController.navigateSingleTop(Routes.BACKUP) },
+                    onOpenSettings = { navController.navigateSingleTop(Routes.SETTINGS) },
+                    onOpenTags = { navController.navigateSingleTop(Routes.TAGS) },
+                    onOpenArchive = { navController.navigateSingleTop(Routes.ARCHIVE) },
+                    onOpenDialer = { navController.navigateSingleTop(Routes.dialer()) },
+                    onOpenContact = { id -> navController.navigateSingleTop(Routes.contactDetail(id)) },
+                    onOpenCall = { id -> navController.navigateSingleTop(Routes.callDetail(id)) }
+                )
+            }
+
+            composable(Routes.CONTACTS) {
+                ContactsScreen(
+                    onOpenContact = { id -> navController.navigateSingleTop(Routes.contactDetail(id)) },
+                    onOpenDialer = { navController.navigateSingleTop(Routes.dialer()) },
+                    onOpenGroups = { navController.navigateSingleTop(Routes.TAGS) }
+                )
+            }
+
+            composable(Routes.TIMELINE) {
+                TimelineScreen(
+                    onOpenCall = { id -> navController.navigateSingleTop(Routes.callDetail(id)) },
+                    onOpenContact = { id -> navController.navigateSingleTop(Routes.contactDetail(id)) }
+                )
+            }
+
+            composable(Routes.DASHBOARD) {
+                DashboardScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpenContact = { id -> navController.navigateSingleTop(Routes.contactDetail(id)) },
+                    onOpenSettings = { navController.navigateSingleTop(Routes.SETTINGS) }
+                )
+            }
+
+            composable(
+                Routes.DIALER,
+                arguments = listOf(navArgument("number") {
+                    type = NavType.StringType; nullable = true; defaultValue = ""
+                }),
+                enterTransition = {
+                    slideInVertically(tween(340)) { it / 3 } + fadeIn(tween(340))
                 },
-                onOpenCall = { id -> navController.navigateSingleTop(Routes.callDetail(id)) }
-            )
-        }
-
-        composable(Routes.SETTINGS) {
-            SettingsScreen(
-                onBack = { navController.popBackStack() },
-                onOpenBackup = { navController.navigateSingleTop(Routes.BACKUP) },
-                onOpenSecurity = { navController.navigateSingleTop(Routes.SECURITY) },
-                onOpenAppearance = { navController.navigateSingleTop(Routes.APPEARANCE) },
-                onOpenDbHealth = { navController.navigateSingleTop(Routes.DB_HEALTH) },
-                onOpenTags = { navController.navigateSingleTop(Routes.TAGS) },
-                onOpenArchive = { navController.navigateSingleTop(Routes.ARCHIVE) },
-                onOpenPermissions = {
-                    navController.navigateSingleTop(Routes.PERMISSIONS_SETTINGS)
+                popExitTransition = {
+                    slideOutVertically(tween(260)) { it / 3 } + fadeOut(tween(260))
                 }
-            )
-        }
+            ) { entry ->
+                DialerScreen(
+                    initialNumber = entry.arguments?.getString("number").orEmpty(),
+                    onOpenContact = { id -> navController.navigateSingleTop(Routes.contactDetail(id)) },
+                    onBack = { navController.popBackStack() }
+                )
+            }
 
-        composable(Routes.SEARCH) {
-            SearchScreen(
-                onOpenCall = { id -> navController.navigateSingleTop(Routes.callDetail(id)) },
-                onOpenContact = { id ->
-                    navController.navigateSingleTop(Routes.contactDetail(id))
-                },
-                onBack = { navController.popBackStack() }
-            )
-        }
+            composable(Routes.SETTINGS) {
+                SettingsScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpenBackup = { navController.navigateSingleTop(Routes.BACKUP) },
+                    onOpenSecurity = { navController.navigateSingleTop(Routes.SECURITY) },
+                    onOpenAppearance = { navController.navigateSingleTop(Routes.APPEARANCE) },
+                    onOpenDbHealth = { navController.navigateSingleTop(Routes.DB_HEALTH) },
+                    onOpenTags = { navController.navigateSingleTop(Routes.TAGS) },
+                    onOpenArchive = { navController.navigateSingleTop(Routes.ARCHIVE) },
+                    onOpenPermissions = { navController.navigateSingleTop(Routes.PERMISSIONS_SETTINGS) }
+                )
+            }
 
-        composable(Routes.CONTACTS) {
-            ContactsScreen(
-                onOpenContact = { id ->
-                    navController.navigateSingleTop(Routes.contactDetail(id))
-                },
-                onBack = { navController.popBackStack() }
-            )
-        }
+            composable(Routes.SEARCH) {
+                SearchScreen(
+                    onOpenCall = { id -> navController.navigateSingleTop(Routes.callDetail(id)) },
+                    onOpenContact = { id -> navController.navigateSingleTop(Routes.contactDetail(id)) },
+                    onBack = { navController.popBackStack() }
+                )
+            }
 
-        composable(
-            Routes.CONTACT_DETAIL,
-            arguments = listOf(navArgument("contactId") { type = NavType.LongType })
-        ) { backStackEntry ->
-            val contactId = backStackEntry.arguments?.getLong("contactId") ?: 0L
-            ContactDetailScreen(
-                contactId = contactId,
-                onOpenCall = { id -> navController.navigateSingleTop(Routes.callDetail(id)) },
-                onBack = { navController.popBackStack() }
-            )
-        }
+            composable(
+                Routes.CONTACT_DETAIL,
+                arguments = listOf(navArgument("contactId") { type = NavType.LongType })
+            ) { entry ->
+                val contactId = entry.arguments?.getLong("contactId") ?: 0L
+                ContactDetailScreen(
+                    contactId = contactId,
+                    onOpenCall = { id -> navController.navigateSingleTop(Routes.callDetail(id)) },
+                    onBack = { navController.popBackStack() }
+                )
+            }
 
-        composable(Routes.TIMELINE) {
-            TimelineScreen(
-                onOpenCall = { id -> navController.navigateSingleTop(Routes.callDetail(id)) },
-                onBack = { navController.popBackStack() }
-            )
-        }
+            composable(
+                Routes.CALL_DETAIL,
+                arguments = listOf(navArgument("callId") { type = NavType.LongType })
+            ) { entry ->
+                val callId = entry.arguments?.getLong("callId") ?: 0L
+                CallDetailScreen(
+                    callId = callId,
+                    onBack = { navController.popBackStack() },
+                    onOpenContact = { id -> navController.navigateSingleTop(Routes.contactDetail(id)) }
+                )
+            }
 
-        composable(
-            Routes.CALL_DETAIL,
-            arguments = listOf(navArgument("callId") { type = NavType.LongType })
-        ) { backStackEntry ->
-            val callId = backStackEntry.arguments?.getLong("callId") ?: 0L
-            CallDetailScreen(callId = callId, onBack = { navController.popBackStack() })
+            composable(Routes.FAVORITES) {
+                FavoritesScreen(
+                    onOpenContact = { id -> navController.navigateSingleTop(Routes.contactDetail(id)) },
+                    onBack = { navController.popBackStack() }
+                )
+            }
+            composable(Routes.TAGS) {
+                TagsScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpenContact = { id -> navController.navigateSingleTop(Routes.contactDetail(id)) }
+                )
+            }
+            composable(Routes.ARCHIVE) {
+                ArchiveExplorerScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpenCall = { id -> navController.navigateSingleTop(Routes.callDetail(id)) }
+                )
+            }
+            composable(Routes.BACKUP) { BackupScreen(onBack = { navController.popBackStack() }) }
+            composable(Routes.SECURITY) { SecurityScreen(onBack = { navController.popBackStack() }) }
+            composable(Routes.APPEARANCE) { AppearanceScreen(onBack = { navController.popBackStack() }) }
+            composable(Routes.DB_HEALTH) { DatabaseHealthScreen(onBack = { navController.popBackStack() }) }
         }
+    }
+}
 
-        composable(Routes.DASHBOARD) {
-            DashboardScreen(onBack = { navController.popBackStack() })
-        }
-        composable(Routes.FAVORITES) {
-            FavoritesScreen(
-                onOpenContact = { id ->
-                    navController.navigateSingleTop(Routes.contactDetail(id))
-                },
-                onBack = { navController.popBackStack() }
-            )
-        }
-        composable(Routes.TAGS) {
-            TagsScreen(
-                onBack = { navController.popBackStack() },
-                onOpenContact = { id ->
-                    navController.navigateSingleTop(Routes.contactDetail(id))
+/**
+ * Floating pill bottom navigation with a raised green dialpad action in the
+ * center — thumb-first, unmistakably a phone app.
+ */
+@Composable
+private fun FloatingPillNav(
+    currentRoute: String?,
+    onHome: () -> Unit,
+    onContacts: () -> Unit,
+    onDialer: () -> Unit,
+    onHistory: () -> Unit,
+    onDashboard: () -> Unit
+) {
+    Box(
+        Modifier.fillMaxWidth().navigationBarsPadding()
+            .padding(horizontal = 18.dp, vertical = 12.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            shape = CircleShape,
+            shadowElevation = 12.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                NavPillItem(Icons.Filled.Home, "Home", currentRoute == Routes.HOME, onHome)
+                NavPillItem(Icons.Filled.People, "Contacts", currentRoute == Routes.CONTACTS, onContacts)
+                // Center dialpad — big green circle, slightly raised.
+                val interaction = remember { MutableInteractionSource() }
+                Surface(
+                    color = MaterialTheme.colorScheme.primary, shape = CircleShape,
+                    shadowElevation = 10.dp,
+                    modifier = Modifier.size(62.dp).offset(y = (-10).dp)
+                        .pressScale(interaction)
+                        .clickable(interactionSource = interaction, indication = null, onClick = onDialer)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Filled.Dialpad, contentDescription = "Dialpad",
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(30.dp)
+                        )
+                    }
                 }
-            )
+                NavPillItem(Icons.Filled.History, "History", currentRoute == Routes.TIMELINE, onHistory)
+                NavPillItem(Icons.Filled.Call, "Stats", currentRoute == Routes.DASHBOARD, onDashboard)
+            }
         }
-        composable(Routes.ARCHIVE) {
-            ArchiveExplorerScreen(
-                onBack = { navController.popBackStack() },
-                onOpenCall = { id -> navController.navigateSingleTop(Routes.callDetail(id)) }
-            )
-        }
-        composable(Routes.BACKUP) { BackupScreen(onBack = { navController.popBackStack() }) }
-        composable(Routes.SECURITY) { SecurityScreen(onBack = { navController.popBackStack() }) }
-        composable(Routes.APPEARANCE) {
-            AppearanceScreen(onBack = { navController.popBackStack() })
-        }
-        composable(Routes.DB_HEALTH) {
-            DatabaseHealthScreen(onBack = { navController.popBackStack() })
-        }
+    }
+}
+
+@Composable
+private fun NavPillItem(icon: ImageVector, label: String, selected: Boolean, onClick: () -> Unit) {
+    val bg by animateColorAsState(
+        if (selected) MaterialTheme.colorScheme.primary
+        else MaterialTheme.colorScheme.surfaceVariant, label = "navPillBg"
+    )
+    val fg by animateColorAsState(
+        if (selected) MaterialTheme.colorScheme.onPrimary
+        else MaterialTheme.colorScheme.onSurfaceVariant, label = "navPillFg"
+    )
+    val interaction = remember { MutableInteractionSource() }
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.clip(CircleShape).background(bg)
+            .pressScale(interaction)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 7.dp)
+    ) {
+        Icon(icon, contentDescription = label, tint = fg, modifier = Modifier.size(23.dp))
+        Text(label, color = fg, style = MaterialTheme.typography.labelMedium)
     }
 }

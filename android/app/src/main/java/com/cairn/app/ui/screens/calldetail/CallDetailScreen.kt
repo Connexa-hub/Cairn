@@ -1,11 +1,41 @@
 package com.cairn.app.ui.screens.calldetail
 
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material3.*
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.ChatBubble
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.SimCard
+import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -14,103 +44,302 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.cairn.app.ui.components.formatDuration
+import com.cairn.app.domain.PhoneGrouping
+import com.cairn.app.telephony.CallActions
+import com.cairn.app.ui.components.CairnAvatar
+import com.cairn.app.ui.components.CairnCard
+import com.cairn.app.ui.components.PillButton
+import com.cairn.app.ui.components.RoundAction
+import com.cairn.app.ui.components.SectionHeader
+import com.cairn.app.ui.components.callTypeColor
+import com.cairn.app.ui.components.callTypeIcon
+import com.cairn.app.ui.components.callTypeLabel
+import com.cairn.app.ui.theme.CairnColors
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * One archived call, presented like a person rather than a database row:
+ * hero avatar/name/number, colored type pill, round actions, detail cards,
+ * and the editable note (preserved from v1).
+ */
 @Composable
 fun CallDetailScreen(
     callId: Long,
     onBack: () -> Unit,
+    onOpenContact: (Long) -> Unit,
     viewModel: CallDetailViewModel = hiltViewModel()
 ) {
     val call by viewModel.call.collectAsStateWithLifecycle(initialValue = null)
+    val contact by viewModel.contact.collectAsStateWithLifecycle(initialValue = null)
+    val context = LocalContext.current
 
     // Initialize the note field once the call loads, without clobbering
     // anything the user has typed (or later emissions after saving).
     var noteText by remember(callId) { mutableStateOf("") }
     var noteLoadedFor by remember(callId) { mutableStateOf<Long?>(null) }
+    var savedNote by remember(callId) { mutableStateOf<String?>(null) }
     LaunchedEffect(call?.id) {
         val loaded = call
         if (loaded != null && noteLoadedFor != loaded.id) {
             noteText = loaded.note ?: ""
+            savedNote = loaded.note ?: ""
             noteLoadedFor = loaded.id
         }
     }
 
     Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Call detail") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "Back")
-                    }
-                }
-            )
-        }
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets.systemBars
     ) { padding ->
         val c = call
-        if (c == null) {
-            Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .padding(horizontal = 20.dp, vertical = 16.dp)
+        ) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant, shape = CircleShape,
+                modifier = Modifier.size(44.dp).clickable(onClick = onBack)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                }
             }
-        } else {
-            val dateTime = DateTimeFormatter.ofPattern("EEEE, MMM d, yyyy · h:mm a")
+
+            if (c == null) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                }
+                return@Column
+            }
+
+            val displayName = contact?.displayName?.takeIf { it.isNotBlank() }
+                ?: c.contactNameSnapshot?.takeIf { it.isNotBlank() }
+                ?: c.rawNumber
+            val dateTime = DateTimeFormatter
+                .ofPattern("EEEE, MMM d, yyyy · h:mm a", androidx.compose.ui.platform.LocalConfiguration.current.locales[0])
                 .format(Instant.ofEpochMilli(c.timestampEpoch).atZone(ZoneId.systemDefault()))
-            val typeLabel = c.callType.name.lowercase(Locale.US)
-                .replaceFirstChar { it.titlecase(Locale.US) }
-            val simLabel = c.simLabel
-                ?: c.simSlot?.let { "SIM ${it + 1}" }
-                ?: "—"
+            val simLabel = c.simLabel ?: c.simSlot?.let { "SIM ${it + 1}" } ?: "—"
+            val duration = PhoneGrouping.formatDuration(c.durationSeconds)
+                .ifEmpty { "0s" }
+            val typeColor = callTypeColor(c.callType)
 
             Column(
                 Modifier
                     .fillMaxSize()
-                    .padding(padding)
-                    .padding(16.dp)
                     .verticalScroll(rememberScrollState())
             ) {
-                Text(
-                    c.contactNameSnapshot ?: c.rawNumber,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Spacer(Modifier.height(16.dp))
-                DetailRow("Number", c.rawNumber)
-                DetailRow("Date & time", dateTime)
-                DetailRow("Type", typeLabel)
-                DetailRow("Duration", formatDuration(c.durationSeconds))
-                DetailRow("SIM", simLabel)
-                Spacer(Modifier.height(16.dp))
-                OutlinedTextField(
-                    value = noteText,
-                    onValueChange = { noteText = it },
-                    label = { Text("Note") },
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(Modifier.height(8.dp))
-                Button(onClick = { viewModel.saveNote(noteText) }) { Text("Save note") }
+                // Hero.
+                Column(
+                    Modifier.fillMaxWidth().padding(top = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    CairnAvatar(name = displayName, photoUri = contact?.photoUri, size = 120.dp)
+                    Spacer(Modifier.height(16.dp))
+                    Text(
+                        displayName,
+                        style = MaterialTheme.typography.headlineLarge,
+                        textAlign = TextAlign.Center
+                    )
+                    if (c.rawNumber.isNotBlank() && c.rawNumber != displayName) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            c.rawNumber,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Surface(color = typeColor, shape = CircleShape) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                        ) {
+                            Icon(
+                                callTypeIcon(c.callType), contentDescription = null,
+                                tint = Color.White, modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(Modifier.width(7.dp))
+                            Text(
+                                "${callTypeLabel(c.callType)} call",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color.White
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(22.dp))
+
+                // Round actions.
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    RoundAction(
+                        icon = Icons.Filled.Call,
+                        label = "Call back",
+                        onClick = { CallActions.placeCall(context, c.rawNumber) },
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    )
+                    RoundAction(
+                        icon = Icons.Filled.ChatBubble,
+                        label = "Message",
+                        onClick = { CallActions.sendMessage(context, c.rawNumber) },
+                        containerColor = CairnColors.blue,
+                        contentColor = Color.White
+                    )
+                    val linkedContactId = c.contactId
+                    if (linkedContactId != null) {
+                        RoundAction(
+                            icon = Icons.Filled.Person,
+                            label = "Contact",
+                            onClick = { onOpenContact(linkedContactId) }
+                        )
+                    }
+                    RoundAction(
+                        icon = Icons.Filled.Share,
+                        label = "Share",
+                        onClick = {
+                            CallActions.shareText(
+                                context,
+                                displayName,
+                                buildString {
+                                    append(displayName)
+                                    if (c.rawNumber.isNotBlank()) append("\n${c.rawNumber}")
+                                    append("\n${callTypeLabel(c.callType)} call · $dateTime")
+                                    append("\nDuration: $duration")
+                                    noteText.takeIf { it.isNotBlank() }
+                                        ?.let { append("\nNote: $it") }
+                                }
+                            )
+                        }
+                    )
+                }
+
+                Spacer(Modifier.height(24.dp))
+                SectionHeader("Details")
+                Spacer(Modifier.height(10.dp))
+                CairnCard {
+                    DetailRow(
+                        icon = Icons.Filled.Schedule,
+                        iconColor = CairnColors.purple,
+                        label = "Date & time",
+                        value = dateTime
+                    )
+                    DetailDivider()
+                    DetailRow(
+                        icon = callTypeIcon(c.callType),
+                        iconColor = typeColor,
+                        label = "Type",
+                        value = callTypeLabel(c.callType)
+                    )
+                    DetailDivider()
+                    DetailRow(
+                        icon = Icons.Filled.Timer,
+                        iconColor = CairnColors.green,
+                        label = "Duration",
+                        value = duration
+                    )
+                    DetailDivider()
+                    DetailRow(
+                        icon = Icons.Filled.SimCard,
+                        iconColor = CairnColors.amber,
+                        label = "SIM",
+                        value = simLabel
+                    )
+                }
+
+                Spacer(Modifier.height(24.dp))
+                SectionHeader("Note")
+                Spacer(Modifier.height(10.dp))
+                CairnCard {
+                    OutlinedTextField(
+                        value = noteText,
+                        onValueChange = { noteText = it },
+                        placeholder = { Text("What was this call about?") },
+                        shape = RoundedCornerShape(24.dp),
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (savedNote != null && noteText == savedNote && noteText.isNotBlank()) {
+                            Icon(
+                                Icons.Filled.Check, contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                "Saved",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Spacer(Modifier.weight(1f))
+                        PillButton(
+                            text = "Save note",
+                            onClick = {
+                                viewModel.saveNote(noteText)
+                                savedNote = noteText
+                            },
+                            enabled = noteText != (savedNote ?: "")
+                        )
+                    }
+                }
+                Spacer(Modifier.height(28.dp))
             }
         }
     }
 }
 
 @Composable
-private fun DetailRow(label: String, value: String) {
-    Row(
-        Modifier.fillMaxWidth().padding(vertical = 4.dp),
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.width(16.dp))
-        Text(value, fontWeight = FontWeight.Medium)
+private fun DetailDivider() {
+    HorizontalDivider(
+        color = MaterialTheme.colorScheme.background,
+        modifier = Modifier.padding(vertical = 13.dp)
+    )
+}
+
+@Composable
+private fun DetailRow(icon: ImageVector, iconColor: Color, label: String, value: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Surface(color = iconColor, shape = CircleShape, modifier = Modifier.size(44.dp)) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(21.dp))
+            }
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                label.uppercase(androidx.compose.ui.platform.LocalConfiguration.current.locales[0]),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                value,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
     }
 }

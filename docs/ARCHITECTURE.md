@@ -30,11 +30,21 @@ no Play Services dependency for core function.
 
 ## 2. UX Strategy
 
-Design language: **calm, dense, fast**. Not a "utility app" look — closer to
-Cash App's confident color blocking, Linear's information density and
-keyboard-first speed, Arc's playful chrome, Apple Contacts' typographic
-restraint, Nothing OS's dot-matrix accents used sparingly for archival/retro
-data-vault flavor.
+Design language (1.1): **bold, friendly, thumb-first**. Confident
+black/white color blocking with one vivid green (`#00D632`), huge tight
+typography, pill geometry everywhere (tabs, buttons, search, indicators),
+big circular avatars, chunky 28dp-radius cards, colored icon circles, and
+springy press/transition motion. The *feel* is inspired by modern money
+apps; no brand assets or identity are copied. Dark theme is true AMOLED
+black; light theme is paper white; dynamic color remains an opt-in that
+overrides the green. Shared components live in
+`ui/components/CairnUi.kt` (`CairnAvatar`, `PillTabs`, `SearchPill`,
+`CairnHeader`, `SectionHeader`, `EmptyState`, `PillButton`, `RoundAction`,
+`CairnCard`, `ContactRow`, `CallHistoryRow`, `pressScale`) on top of the
+theme in `ui/theme/Theme.kt`. No screen is plain text: every list is
+grouped (contacts A–Z; history Today/Yesterday/this week/earlier), every
+empty/loading state is a designed card, and grouping/matching logic is
+pure and unit-tested in `domain/PhoneGrouping.kt`.
 
 Principles:
 1. **Search is the front door.** Home screen surfaces a search bar first;
@@ -47,6 +57,30 @@ Principles:
    element transition, never a blocking full-screen dialog.
 5. **Numbers are honest.** Dashboard shows exact counts, not "1.2K+" —
    this is a vault, precision is the point.
+6. **A real phone app first.** Dialer, contacts, and history are the
+   product; the archive is what makes them permanent.
+
+### Telephony / default phone app (1.1)
+
+Cairn can hold Android's `ROLE_DIALER` (requested via `RoleManager` on
+API 29+, `ACTION_CHANGE_DEFAULT_DIALER` fallback below that; entry points
+on Home and Settings → Phone app, status refreshed on resume). As the
+default phone app it provides the in-call UI (`InCallService`) and
+incoming-call notifications (`POST_NOTIFICATIONS` on API 33+); outgoing
+calls go through `TelecomManager.placeCall` when Cairn is default and
+`CALL_PHONE` is granted, otherwise `ACTION_CALL`/`ACTION_DIAL` fall back
+to the system dialer (`telephony/CallActions.kt`). The dialer does T9
+name matching plus number-substring matching (`PhoneGrouping.dialerMatches`).
+Becoming default is always optional and reversible in device settings;
+without it Cairn is still a full archive/search app.
+
+### Home-screen widget (1.1)
+
+An app widget surfaces favorites and recent calls for one-tap dialing,
+reading from the same local archive (no network, no extra permissions
+beyond what the app already holds). Users add it the standard way:
+long-press home screen → Widgets → Cairn → drag/resize. The widget is a
+shortcut surface only — all data and actions route back into the app.
 
 ---
 
@@ -54,8 +88,8 @@ Principles:
 
 ```
 Splash
- └─ Onboarding (3 cards: Local-first / Encrypted / Your data never leaves)
-     └─ Permissions (Contacts, Call Log, Phone state, Notifications)
+ └─ Onboarding (3 full-bleed pages: Supercharged / Private by design / Make Cairn your phone app)
+     └─ Permissions (Contacts, Call Log, Phone state, Make calls, Notifications)
          └─ Security Setup (PIN + optional biometric)
              └─ Home
                  ├─ Search (FAB, full-screen overlay)
@@ -283,3 +317,10 @@ Kotlin 2.3.20, KSP 2.3.15, JDK 17, SDK 36/26.
 secrets, Render deployment, on-device testing with real data, Play Store
 submission, instrumented (on-device) tests, and polish such as heatmap
 chart rendering. See `RELEASE.md` for the exact remaining steps.
+
+**1.1.0 (in tree, pending final build verification + device testing):**
+full black/white/green redesign of every screen, dialer with T9 search,
+default-phone-app (telecom) integration, home-screen widget, grouped
+contacts/history/detail, and `PhoneGrouping` unit tests. Version is
+1.1.0 / versionCode 2. Signing, Render deployment, and any Play listing
+remain owner steps — none of them are done.

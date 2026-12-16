@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
+import com.cairn.app.data.local.dao.ContactSummary
 import com.cairn.app.data.local.entity.CallLogEntity
 import com.cairn.app.data.local.entity.ContactEntity
 import com.cairn.app.data.repository.CallLogRepository
@@ -70,6 +71,38 @@ class SearchViewModel @Inject constructor(
             }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /**
+     * Contact matches enriched with primary number / photo / call count so
+     * result rows can offer one-tap call & message. Falls back to a bare
+     * summary until the summaries flow has emitted.
+     */
+    val contactResults: StateFlow<List<ContactSummary>> = combine(
+        contacts,
+        contactRepository.summaries()
+    ) { matches, summaries ->
+        val byId = summaries.associateBy { it.id }
+        matches.map { contact ->
+            byId[contact.id] ?: ContactSummary(
+                id = contact.id,
+                displayName = contact.displayName,
+                photoUri = contact.photoUri,
+                isFavorite = contact.isFavorite,
+                primaryNumber = null,
+                primaryLabel = null,
+                callCount = 0,
+                lastCallEpoch = null
+            )
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** Shown before typing: the people you call most (favorites if no history). */
+    val suggested: StateFlow<List<ContactSummary>> = combine(
+        contactRepository.frequent(12),
+        contactRepository.favoriteSummaries()
+    ) { frequent, favorites ->
+        frequent.ifEmpty { favorites.take(12) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     fun onQueryChange(newQuery: String) {
         _query.value = newQuery

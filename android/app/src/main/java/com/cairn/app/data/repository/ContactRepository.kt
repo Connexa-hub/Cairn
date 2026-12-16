@@ -4,6 +4,8 @@ import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import com.cairn.app.data.local.dao.ContactDao
+import com.cairn.app.data.local.dao.ContactSummary
+import com.cairn.app.data.local.dao.TagCount
 import com.cairn.app.data.local.entity.*
 import kotlinx.coroutines.flow.Flow
 import javax.inject.Inject
@@ -52,4 +54,13 @@ class ContactRepository @Inject constructor(
 
     suspend fun searchByName(query: String): List<ContactEntity> = dao.searchByName(query)
 
+
+    fun summaries(): Flow<List<ContactSummary>> = dao.observeSummaries()
+    fun favoriteSummaries(): Flow<List<ContactSummary>> = dao.observeFavoriteSummaries()
+    fun summariesForTag(tagId: Long): Flow<List<ContactSummary>> = dao.observeSummariesForTag(tagId)
+    fun frequent(limit: Int = 30): Flow<List<ContactSummary>> = dao.observeFrequent(limit)
+    fun recentContacts(limit: Int = 30): Flow<List<ContactSummary>> = dao.observeRecentContacts(limit)
+    fun missedContacts(limit: Int = 30): Flow<List<ContactSummary>> = dao.observeMissedContacts(limit)
+    fun tagCounts(): Flow<List<TagCount>> = dao.observeTagCounts()
+    fun allNumbers(): Flow<List<PhoneNumberEntity>> = dao.observeAllNumbers()
 }

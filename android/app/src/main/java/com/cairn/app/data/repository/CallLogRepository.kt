@@ -4,6 +4,7 @@ import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import com.cairn.app.data.local.dao.CallLogDao
+import com.cairn.app.data.local.dao.CallSummary
 import com.cairn.app.data.local.dao.PeriodCount
 import com.cairn.app.data.local.db.CairnDatabase
 import com.cairn.app.data.local.entity.CallLogEntity
@@ -42,6 +43,15 @@ class CallLogRepository @Inject constructor(
         }.flow
 
     fun timeline(): Flow<PagingData<CallLogEntity>> = pager { dao.pagingAll() }
+
+    fun historySummaries(type: CallType? = null): Flow<PagingData<CallSummary>> =
+        Pager(PagingConfig(pageSize = PAGE_SIZE, prefetchDistance = PAGE_SIZE, enablePlaceholders = false)) {
+            when (type) { null -> dao.pagingSummaries(); CallType.MISSED -> dao.pagingSummariesMissed(); else -> dao.pagingSummariesByType(type) }
+        }.flow
+
+    fun recentSummaries(limit: Int = 20): Flow<List<CallSummary>> = dao.observeRecentSummaries(limit)
+
+    fun missedCountSince(sinceEpoch: Long): Flow<Int> = dao.observeMissedCountSince(sinceEpoch)
 
     fun forContact(contactId: Long): Flow<PagingData<CallLogEntity>> = pager { dao.pagingForContact(contactId) }
 

@@ -1,11 +1,19 @@
 # Releasing Cairn
 
-The code compiles, lints, and passes tests locally and in CI (verified
-2026-12-16: `assembleDebug`, `assembleRelease`, `lintDebug`, 12 Android
-unit tests, 9 backend tests, backend Docker build). This doc is the exact
-sequence to go from that verified code to "a signed APK someone can
-install," and to get the backend live on Render. The remaining steps need
-your accounts and secrets, which is why they are not automated.
+Current version: **1.1.0** (`versionCode 2`) — the redesign + dialer /
+default-phone-app / widget release. The v1.0.0 base compiles, lints, and
+passes tests locally and in CI (verified 2026-12-16: `assembleDebug`,
+`assembleRelease`, `lintDebug`, Android JVM unit tests, 9 backend tests,
+backend Docker build) and was confirmed working on a real device. Before
+tagging v1.1.0, re-run the same checks on the 1.1 tree (CI does this on
+every push/PR) and smoke-test the dialer, default-phone-app flow, and
+widget on a real device with real calls — telecom behavior varies by OEM.
+
+This doc is the exact sequence to go from verified code to "a signed APK
+someone can install," and to get the backend live on Render. The
+remaining steps need your accounts and secrets, which is why they are
+not automated. Nothing is published to the Play Store and no backend is
+deployed yet.
 
 ## 1. CI
 
@@ -60,8 +68,8 @@ testing but shouldn't be treated as a real production build.
 ## 4. Cut a release
 
 ```bash
-git tag v1.0.0
-git push origin v1.0.0
+git tag v1.1.0
+git push origin v1.1.0
 ```
 
 Pushing a `v*.*.*` tag triggers `.github/workflows/android-release.yml`,
@@ -76,8 +84,26 @@ anyone can use to sideload it.
 Download the `.apk` from the Release page on an Android device (or `adb
 install app-release.apk` from a computer with the device connected), open
 it, allow "install unknown apps" for the browser/file manager if prompted,
-and install. First launch walks through permissions and imports existing
-call history.
+and install. First launch walks through onboarding and permissions
+(contacts, call log, phone state, make calls, notifications on
+Android 13+) and imports existing call history.
+
+### Test-build checklist for 1.1.0
+
+On a real device (a debug or debug-signed APK is fine for this):
+
+1. Onboarding → permissions: grant all; confirm contacts/history import.
+2. **Settings → Phone app → Set Cairn as default**; confirm the system
+   role dialog, then place an outgoing call from the Cairn dialer
+   (try T9 search: type the first letters of a name as digits).
+3. Receive an incoming call: Cairn's in-call screen should show, and the
+   call should appear in history afterwards. Also test a missed call.
+4. Long-press the home screen → Widgets → add the Cairn widget; tap a
+   favorite/recent entry and confirm it dials or opens Cairn.
+5. Lock/unlock with fingerprint/PIN, check auto-lock timing, and run a
+   backup create + restore cycle with a throwaway passphrase.
+6. Switch back to the previous default phone app in device settings and
+   confirm calls still work (Cairn should degrade gracefully).
 
 ## 6. Deploy the backend (optional)
 

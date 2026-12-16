@@ -34,6 +34,10 @@ class ArchiveExplorerViewModel @Inject constructor(
     private val _availableYears = MutableStateFlow<List<String>>(emptyList())
     val availableYears: StateFlow<List<String>> = _availableYears.asStateFlow()
 
+    /** Whole-archive size for the stats header (unfiltered). */
+    private val _totalCalls = MutableStateFlow(0L)
+    val totalCalls: StateFlow<Long> = _totalCalls.asStateFlow()
+
     val calls: Flow<PagingData<CallLogEntity>> =
         combine(_selectedType, _selectedYear) { type, year -> type to year }
             .flatMapLatest { (type, year) ->
@@ -50,6 +54,13 @@ class ArchiveExplorerViewModel @Inject constructor(
             } catch (e: Exception) {
                 _availableYears.value = emptyList()
             }
+            try {
+                _totalCalls.value = callLogRepository.dashboardStats().totalCalls
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Stats header simply stays at zero; filtering still works.
+            }
         }
     }
 
@@ -59,5 +70,10 @@ class ArchiveExplorerViewModel @Inject constructor(
 
     fun setYear(year: Int?) {
         _selectedYear.value = year
+    }
+
+    fun clearFilters() {
+        _selectedType.value = null
+        _selectedYear.value = null
     }
 }
