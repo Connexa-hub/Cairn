@@ -57,7 +57,9 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.PhoneInTalk
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.SwapCalls
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Icon
@@ -97,6 +99,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.cairn.app.ui.components.CairnAvatar
 import com.cairn.app.ui.components.CairnMark
 import com.cairn.app.data.preferences.CairnPreferences
 import com.cairn.app.data.repository.ContactRepository
@@ -111,17 +114,21 @@ import java.io.File
 
 /**
  * In-call UI (Infinix HOT 70 layout × iPhone backdrop, per Akinade):
- * no avatar, no glowing icon. Full-bleed backdrop — contact photo,
- * else user call wallpaper, else the custom avatar picture, else an
- * elegant blue-grey/accent gradient — CLEAR in the upper portion with
- * only the lower buttons zone frosted-blurred (gradient-masked blend,
- * no hard line). Upper third:
+ * full-bleed backdrop — contact photo, else user call wallpaper, else
+ * the custom avatar picture, else an elegant blue-grey/accent gradient
+ * with the default Cairn icon (Icon H) as the CENTERED hero — CLEAR in
+ * the upper portion with only the lower buttons zone frosted-blurred
+ * (gradient-masked blend, no hard line), wrapped in a deep vignette
+ * blending in from the top, both sides and the bottom. Upper third:
  * large name, number | SIM/carrier, timer/state, one real-state feature
  * pill. Lower half: labelled icon grid (Record/Mute/Hold, Add-or-Swap/
- * Clear Calling/More), then speaker | big red end circle | keypad.
- * Incoming keeps the same backdrop with decline/answer circles.
- * Robust over fancy: every Telecom value may be null/transitional and
- * corrupt wallpaper media falls back to the gradient.
+ * Clear Calling/More), then the single audio-route control (Earpiece/
+ * Speaker/Bluetooth/Headset) | big red end circle | keypad. Every
+ * control renders exactly once, collapsed or expanded — see
+ * [CallScreenLogic.visibleControls]. Incoming keeps the same backdrop
+ * with decline/answer circles. Robust over fancy: every Telecom value
+ * may be null/transitional and corrupt wallpaper media falls back to
+ * the gradient.
  */
 @Composable
 fun InCallScreen(
@@ -303,6 +310,15 @@ fun InCallScreen(
     val frostedBitmap = contactFrosted ?: wallpaperFrosted ?: customAvatarFrosted
     val showVideo = contactBitmap == null && wallpaperFile != null &&
         prefs.callWallpaperIsVideo && !videoFailed
+    // Centered hero when there is no contact photo / wallpaper / custom
+    // picture backdrop: the default Cairn icon, solid and centered —
+    // never the faint top watermark it was before v1.4.2, and never
+    // behind the header or feature pill. Gated on the known sources so
+    // it does not flash while a real photo is still decoding.
+    val heroVisible = backdropBitmap == null && !showVideo &&
+        contactPhoto.isNullOrBlank() &&
+        (wallpaperFile == null || videoFailed) &&
+        !(prefs.avatarStyle == "custom" && !prefs.customAvatarPath.isNullOrBlank())
     val foreground = Color.White
     val foregroundMuted = foreground.copy(alpha = 0.78f)
     val textShadow = Shadow(Color.Black.copy(alpha = 0.35f), Offset(0f, 2f), 12f)
@@ -335,19 +351,6 @@ fun InCallScreen(
                 )
             )
         }
-        // No photo/wallpaper/custom backdrop: a faint Icon H watermark
-        // (white C, accent handset) in the clear upper zone — branding,
-        // not an avatar and not glowing, per the call-screen direction.
-        if (backdropBitmap == null && !showVideo && prefs.avatarStyle == "cairn") {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-                CairnMark(
-                    width = 190.dp,
-                    stoneColor = Color.White.copy(alpha = 0.16f),
-                    accentColor = accent.copy(alpha = 0.35f),
-                    modifier = Modifier.padding(top = 120.dp)
-                )
-            }
-        }
         // Frosted lower layer (Truecaller-style): a blurred copy of the
         // same image, gradient-masked in over the lower ~45% so the
         // upper image stays clear and there is no hard line. With no
@@ -372,15 +375,52 @@ fun InCallScreen(
                 )
             )
         }
-        // Slight darkening over the frosted zone + accent wash, for
-        // button legibility; fades in with the frost, no hard line.
+        // Deep vignette surrounding the picture/default icon on every
+        // side (per Akinade): blending in from the top, both sides and
+        // — deepest — the bottom, plus a radial falloff into the
+        // corners. Smooth multi-stop gradients only, no hard banding;
+        // the centre stays clear so the hero reads, while header text
+        // and the button zone sit on enough darkness to stay legible.
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    0f to Color.Black.copy(alpha = 0.42f),
+                    0.16f to Color.Black.copy(alpha = 0.10f),
+                    0.38f to Color.Transparent,
+                    0.62f to Color.Black.copy(alpha = 0.18f),
+                    0.82f to Color.Black.copy(alpha = 0.52f),
+                    1f to Color.Black.copy(alpha = 0.80f)
+                )
+            )
+        )
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.horizontalGradient(
+                    0f to Color.Black.copy(alpha = 0.46f),
+                    0.16f to Color.Black.copy(alpha = 0.12f),
+                    0.34f to Color.Transparent,
+                    0.66f to Color.Transparent,
+                    0.84f to Color.Black.copy(alpha = 0.12f),
+                    1f to Color.Black.copy(alpha = 0.46f)
+                )
+            )
+        )
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.radialGradient(
+                    0f to Color.Transparent,
+                    0.55f to Color.Transparent,
+                    0.82f to Color.Black.copy(alpha = 0.22f),
+                    1f to Color.Black.copy(alpha = 0.48f)
+                )
+            )
+        )
+        // Faint accent wash at the very top, under the vignette's edge.
         Box(
             Modifier.fillMaxSize().background(
                 Brush.verticalGradient(
                     0f to accent.copy(alpha = 0.10f),
-                    0.45f to Color.Transparent,
-                    0.72f to Color.Black.copy(alpha = 0.22f),
-                    1f to Color.Black.copy(alpha = 0.45f)
+                    0.30f to Color.Transparent
                 )
             )
         )
@@ -464,6 +504,36 @@ fun InCallScreen(
 
             Spacer(Modifier.weight(1f))
 
+            if (heroVisible && !showKeypad) {
+                // The default icon, centered in the free space between
+                // the header and the controls, ringed by the vignette.
+                // Initials style gets its initials disc instead; the
+                // Cairn style gets Icon H (white C, accent handset) on
+                // a soft glass disc.
+                if (prefs.avatarStyle == "initials") {
+                    CairnAvatar(name = displayName, size = 196.dp)
+                } else {
+                    Box(
+                        Modifier.size(196.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.20f))
+                            .border(
+                                1.dp,
+                                Color.White.copy(alpha = 0.28f),
+                                CircleShape
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CairnMark(
+                            width = 148.dp,
+                            stoneColor = Color.White,
+                            accentColor = accent
+                        )
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+            }
+
             if (others.isNotEmpty()) {
                 others.forEach { other ->
                     OtherCallRow(other, foreground, foregroundMuted, accent)
@@ -533,6 +603,18 @@ fun InCallScreen(
                     val muted = audioState?.isMuted == true
                     val route = audioState?.route ?: CallAudioState.ROUTE_EARPIECE
                     val routeLabel = CallManager.audioRouteLabel(route)
+                    // More reveals ONLY secondary actions not already on
+                    // screen; the audio route lives once, in the bottom
+                    // row. (v1.4.1 put Earpiece in the More row and a
+                    // second Speaker button below — the duplication.)
+                    val secondaryActions = CallScreenLogic.secondaryActions(
+                        canMerge = primary.canMerge || primary.conferenceableCount > 0,
+                        swapShownInMainRow = primary.canSwap || others.isNotEmpty(),
+                        whatsappAvailable = !number.isNullOrBlank() &&
+                            prefs.whatsappEnhancement &&
+                            CallActions.isWhatsAppInstalled(context),
+                        hasNumber = !number.isNullOrBlank()
+                    )
                     // Row 1: Record / Mute / Hold
                     Row(
                         Modifier.fillMaxWidth(),
@@ -619,17 +701,21 @@ fun InCallScreen(
                                 }
                             }
                         }
-                        GridAction(
-                            icon = if (showMore) Icons.Filled.ExpandLess
-                            else Icons.Filled.ExpandMore,
-                            label = "More",
-                            active = showMore,
-                            activeColor = accent,
-                            foreground = foreground
-                        ) { showMore = !showMore }
+                        if (secondaryActions.isNotEmpty()) {
+                            GridAction(
+                                icon = if (showMore) Icons.Filled.ExpandLess
+                                else Icons.Filled.ExpandMore,
+                                label = "More",
+                                active = showMore,
+                                activeColor = accent,
+                                foreground = foreground
+                            ) { showMore = !showMore }
+                        } else {
+                            Spacer(Modifier.width(92.dp))
+                        }
                     }
                     AnimatedVisibility(
-                        visible = showMore,
+                        visible = showMore && secondaryActions.isNotEmpty(),
                         enter = expandVertically() + fadeIn(),
                         exit = shrinkVertically() + fadeOut()
                     ) {
@@ -639,85 +725,79 @@ fun InCallScreen(
                                 Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceEvenly
                             ) {
-                                GridAction(
-                                    icon = when (route) {
-                                        CallAudioState.ROUTE_BLUETOOTH ->
-                                            Icons.Filled.Bluetooth
-                                        CallAudioState.ROUTE_WIRED_HEADSET ->
-                                            Icons.Filled.Headset
-                                        else -> Icons.Filled.VolumeUp
-                                    },
-                                    label = routeLabel,
-                                    active = route == CallAudioState.ROUTE_SPEAKER ||
-                                        route == CallAudioState.ROUTE_BLUETOOTH,
-                                    activeColor = accent,
-                                    foreground = foreground
-                                ) { CallManager.cycleAudioRoute() }
-                                if (primary.canMerge || primary.conferenceableCount > 0) {
-                                    GridAction(
-                                        icon = Icons.Filled.CallMerge,
-                                        label = "Merge",
-                                        active = false,
-                                        activeColor = accent,
-                                        foreground = foreground
-                                    ) { CallManager.merge(primary) }
-                                }
-                                if (primary.canSwap || others.isNotEmpty()) {
-                                    GridAction(
-                                        icon = Icons.Filled.PersonAdd,
-                                        label = "Add call",
-                                        active = false,
-                                        activeColor = accent,
-                                        foreground = foreground,
-                                        onClick = onAddCall
-                                    )
-                                }
-                                if (!number.isNullOrBlank() &&
-                                    prefs.whatsappEnhancement &&
-                                    CallActions.isWhatsAppInstalled(context)
-                                ) {
-                                    GridAction(
-                                        icon = Icons.Filled.ChatBubble,
-                                        label = "WhatsApp",
-                                        active = false,
-                                        activeColor = accent,
-                                        foreground = foreground
-                                    ) { CallActions.openWhatsApp(context, number) }
+                                secondaryActions.forEach { action ->
+                                    when (action) {
+                                        CallScreenLogic.CONTROL_MERGE -> GridAction(
+                                            icon = Icons.Filled.CallMerge,
+                                            label = "Merge",
+                                            active = false,
+                                            activeColor = accent,
+                                            foreground = foreground
+                                        ) { CallManager.merge(primary) }
+                                        CallScreenLogic.CONTROL_ADD_CALL -> GridAction(
+                                            icon = Icons.Filled.PersonAdd,
+                                            label = "Add call",
+                                            active = false,
+                                            activeColor = accent,
+                                            foreground = foreground,
+                                            onClick = onAddCall
+                                        )
+                                        CallScreenLogic.CONTROL_WHATSAPP -> GridAction(
+                                            icon = Icons.Filled.ChatBubble,
+                                            label = "WhatsApp",
+                                            active = false,
+                                            activeColor = accent,
+                                            foreground = foreground
+                                        ) {
+                                            if (!number.isNullOrBlank()) {
+                                                CallActions.openWhatsApp(context, number)
+                                            }
+                                        }
+                                        CallScreenLogic.CONTROL_MESSAGE -> GridAction(
+                                            icon = Icons.Filled.Sms,
+                                            label = "Message",
+                                            active = false,
+                                            activeColor = accent,
+                                            foreground = foreground
+                                        ) {
+                                            if (!number.isNullOrBlank()) {
+                                                CallActions.sendMessage(context, number)
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                     Spacer(Modifier.height(34.dp))
-                    // Bottom: speaker | big red end circle | keypad
+                    // Bottom: the ONE audio-route control | big red end
+                    // circle | keypad. The route label/icon always show
+                    // where audio is going; tapping cycles the routes
+                    // this device supports (Earpiece → Speaker →
+                    // Bluetooth/Headset → Earpiece).
                     Row(
                         Modifier.fillMaxWidth().padding(bottom = 26.dp),
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        BottomIconAction(
-                            icon = Icons.Filled.VolumeUp,
-                            label = if (route == CallAudioState.ROUTE_SPEAKER) {
-                                "Speaker on"
-                            } else {
-                                "Speaker"
+                        GridAction(
+                            icon = when (route) {
+                                CallAudioState.ROUTE_BLUETOOTH -> Icons.Filled.Bluetooth
+                                CallAudioState.ROUTE_WIRED_HEADSET -> Icons.Filled.Headset
+                                CallAudioState.ROUTE_SPEAKER -> Icons.Filled.VolumeUp
+                                else -> Icons.Filled.PhoneInTalk
                             },
-                            active = route == CallAudioState.ROUTE_SPEAKER,
+                            label = routeLabel,
+                            active = route == CallAudioState.ROUTE_SPEAKER ||
+                                route == CallAudioState.ROUTE_BLUETOOTH,
                             activeColor = accent,
                             foreground = foreground
-                        ) {
-                            CallManager.setAudioRoute(
-                                if (route == CallAudioState.ROUTE_SPEAKER) {
-                                    CallAudioState.ROUTE_EARPIECE
-                                } else {
-                                    CallAudioState.ROUTE_SPEAKER
-                                }
-                            )
-                        }
+                        ) { CallManager.cycleAudioRoute() }
                         BigCallCircle(
                             icon = Icons.Filled.CallEnd, label = "End call",
                             containerColor = CairnColors.danger, contentColor = Color.White
                         ) { CallManager.declineOrEnd(primary.call) }
-                        BottomIconAction(
+                        GridAction(
                             icon = Icons.Filled.Dialpad,
                             label = "Keypad",
                             active = showKeypad,
@@ -795,35 +875,6 @@ private fun GridAction(
             color = tint,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
-/** Bottom-row plain icon action (speaker / keypad). */
-@Composable
-private fun BottomIconAction(
-    icon: ImageVector,
-    label: String,
-    active: Boolean,
-    activeColor: Color,
-    foreground: Color,
-    onClick: () -> Unit
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val haptics = LocalHapticFeedback.current
-    Box(
-        Modifier.size(64.dp).pressScale(interaction)
-            .clickable(interactionSource = interaction, indication = null) {
-                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                onClick()
-            },
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            icon,
-            contentDescription = label,
-            tint = if (active) activeColor else foreground,
-            modifier = Modifier.size(30.dp)
         )
     }
 }

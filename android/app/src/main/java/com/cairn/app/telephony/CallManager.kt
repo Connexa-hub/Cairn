@@ -62,6 +62,22 @@ object CallManager {
     @Volatile
     var onCallsChanged: (() -> Unit)? = null
 
+    /**
+     * True while [InCallActivity] is started (in front of the user).
+     * Drives notification behaviour: a ringing call only gets a heads-up
+     * banner when the call UI is NOT already showing, and an active call
+     * never banners at all.
+     */
+    @Volatile
+    var inCallUiForeground: Boolean = false
+        private set
+
+    fun setInCallUiForeground(foreground: Boolean) {
+        if (inCallUiForeground == foreground) return
+        inCallUiForeground = foreground
+        runCatching { onCallsChanged?.invoke() }
+    }
+
     private fun service(): CairnInCallService? = serviceRef?.get()
 
     internal fun attachService(service: CairnInCallService) {
