@@ -6,31 +6,47 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.material.icons.filled.Whatshot
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -45,8 +61,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -56,14 +75,15 @@ import com.cairn.app.data.local.dao.ContactSummary
 import com.cairn.app.data.local.entity.CallLogEntity
 import com.cairn.app.data.local.entity.CallType
 import com.cairn.app.domain.PhoneGrouping
-import com.cairn.app.telephony.CallActions
 import com.cairn.app.telephony.rememberCallLauncher
-import com.cairn.app.ui.components.CallHistoryRow
-import com.cairn.app.ui.components.ContactRow
+import com.cairn.app.ui.components.CairnAvatar
 import com.cairn.app.ui.components.EmptyState
 import com.cairn.app.ui.components.PillTabs
-import com.cairn.app.ui.components.SearchPill
+import com.cairn.app.ui.components.callTypeColor
+import com.cairn.app.ui.components.callTypeIcon
+import com.cairn.app.ui.components.callTypeLabel
 import com.cairn.app.ui.components.pressScale
+import com.cairn.app.ui.components.rememberCairnPreferences
 import com.cairn.app.ui.theme.CairnColors
 import kotlinx.coroutines.delay
 import java.time.LocalDate
@@ -76,11 +96,15 @@ private const val TAB_CALLS = 2
 private const val TAB_MISSED = 3
 
 /**
- * Instant, forgiving search: autofocused pill, pill filter tabs, people
- * first with one-tap call/message, then grouped call history. Before you
- * type it suggests the people you call most and teaches the query language
- * ("David 2023", "missed calls in March") with tappable examples.
+ * Search like the reference dialer: full-screen, "Search History" chips
+ * (tap to re-run, trash clears) over the suggested people / example
+ * queries, avatar+name contact results and call rows with no phone icons,
+ * and a bottom search pill — back circle on the left, text field with a
+ * "Search" hint — that rides above the keyboard. Queries are recorded
+ * into history on submit and on result tap. Existing ViewModel search
+ * logic (natural-language queries, paging, tabs) is unchanged.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SearchScreen(
     onOpenCall: (Long) -> Unit,
@@ -92,7 +116,8 @@ fun SearchScreen(
     val contactResults by viewModel.contactResults.collectAsStateWithLifecycle()
     val suggested by viewModel.suggested.collectAsStateWithLifecycle()
     val results = viewModel.results.collectAsLazyPagingItems()
-    val context = LocalContext.current
+    val prefs = rememberCairnPreferences()
+    val searchHistory = prefs.searchHistory
     var selectedTab by rememberSaveable { mutableIntStateOf(TAB_ALL) }
 
     val focusRequester = remember { FocusRequester() }
@@ -122,43 +147,32 @@ fun SearchScreen(
         (!showContacts || contactResults.isEmpty()) &&
         (!showCalls || callCount == 0)
 
+    // Opening a result records the query that found it.
+    val openContact: (Long) -> Unit = { id ->
+        viewModel.recordSearch()
+        onOpenContact(id)
+    }
+    val openCall: (Long) -> Unit = { id ->
+        viewModel.recordSearch()
+        onOpenCall(id)
+    }
+
     Column(
-        Modifier.fillMaxSize().padding(horizontal = 20.dp)
+        Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            // Bottom pill sits above the keyboard when it is open, and
+            // above the navigation bar when it is not.
+            .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
+            .padding(horizontal = 20.dp)
     ) {
-        Spacer(Modifier.height(18.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            val interaction = remember { MutableInteractionSource() }
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                shape = CircleShape,
-                modifier = Modifier.size(52.dp).pressScale(interaction)
-                    .clickable(interactionSource = interaction, indication = null, onClick = onBack)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back",
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-            }
-            Spacer(Modifier.width(12.dp))
-            Box(Modifier.weight(1f).focusRequester(focusRequester)) {
-                SearchPill(
-                    query = query,
-                    onQueryChange = viewModel::onQueryChange,
-                    placeholder = "David 2023, missed in March…",
-                    autoFocus = true
-                )
-            }
-        }
         AnimatedVisibility(
             visible = searching,
             enter = expandVertically(tween(280)) + fadeIn(tween(280)),
             exit = shrinkVertically(tween(220)) + fadeOut(tween(180))
         ) {
             Column {
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(14.dp))
                 PillTabs(
                     tabs = SearchTabs,
                     selectedIndex = selectedTab,
@@ -166,19 +180,53 @@ fun SearchScreen(
                 )
             }
         }
-        Spacer(Modifier.height(8.dp))
 
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = 10.dp, bottom = 28.dp)
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(top = 14.dp, bottom = 20.dp)
         ) {
             if (!searching) {
+                if (searchHistory.isNotEmpty()) {
+                    item(key = "history-header") {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "Search History",
+                                style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(onClick = viewModel::clearSearchHistory) {
+                                Icon(
+                                    Icons.Filled.Delete,
+                                    contentDescription = "Clear search history",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                    item(key = "history-chips") {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(top = 10.dp, bottom = 20.dp)
+                        ) {
+                            searchHistory.forEach { entry ->
+                                HistoryChip(entry) {
+                                    viewModel.onQueryChange(entry)
+                                    viewModel.recordSearch(entry)
+                                }
+                            }
+                        }
+                    }
+                }
                 if (suggested.isNotEmpty()) {
                     item(key = "suggested-header") {
                         SectionLabel("People you call most")
                     }
                     items(suggested, key = { "suggested-${it.id}" }) { contact ->
-                        SuggestedContactRow(contact, onOpenContact)
+                        ContactResultRow(contact, onOpenContact)
                     }
                     item(key = "suggested-spacer") { Spacer(Modifier.height(18.dp)) }
                 }
@@ -208,7 +256,7 @@ fun SearchScreen(
                                     Icon(
                                         Icons.Filled.Search,
                                         contentDescription = null,
-                                        tint = CairnColors.green,
+                                        tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(17.dp)
                                     )
                                     Spacer(Modifier.width(7.dp))
@@ -218,7 +266,7 @@ fun SearchScreen(
                         }
                     }
                 }
-                if (suggested.isEmpty()) {
+                if (suggested.isEmpty() && searchHistory.isEmpty()) {
                     item(key = "blank-empty") {
                         EmptyState(
                             icon = Icons.Filled.Whatshot,
@@ -236,7 +284,7 @@ fun SearchScreen(
                             Modifier.fillMaxWidth().padding(vertical = 40.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            CircularProgressIndicator(color = CairnColors.green)
+                            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                         }
                     }
                 }
@@ -245,7 +293,7 @@ fun SearchScreen(
                         SectionLabel("Contacts · ${contactResults.size}")
                     }
                     items(contactResults, key = { "contact-${it.id}" }) { contact ->
-                        SuggestedContactRow(contact, onOpenContact)
+                        ContactResultRow(contact, openContact)
                     }
                     item(key = "contacts-spacer") { Spacer(Modifier.height(16.dp)) }
                 }
@@ -266,7 +314,7 @@ fun SearchScreen(
                             val showHeader = header != lastHeader
                             lastHeader = header
                             item(key = "call-${call.id}") {
-                                GroupedCallRow(call, header, showHeader, onOpenCall)
+                                GroupedCallRow(call, header, showHeader, openCall)
                             }
                         }
                     } else {
@@ -283,7 +331,7 @@ fun SearchScreen(
                                     PhoneGrouping.historyHeader(
                                         previous.timestampEpoch, today, zone
                                     ) != header
-                                GroupedCallRow(call, header, showHeader, onOpenCall)
+                                GroupedCallRow(call, header, showHeader, openCall)
                             }
                         }
                     }
@@ -294,7 +342,7 @@ fun SearchScreen(
                                 contentAlignment = Alignment.Center
                             ) {
                                 CircularProgressIndicator(
-                                    color = CairnColors.green,
+                                    color = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(28.dp)
                                 )
                             }
@@ -321,6 +369,87 @@ fun SearchScreen(
                 }
             }
         }
+
+        // Bottom search pill: back circle + field, above the keyboard.
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp)
+        ) {
+            val interaction = remember { MutableInteractionSource() }
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = CircleShape,
+                modifier = Modifier.size(54.dp).pressScale(interaction)
+                    .clickable(interactionSource = interaction, indication = null, onClick = onBack)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back",
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            }
+            Spacer(Modifier.width(10.dp))
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = CircleShape,
+                modifier = Modifier.weight(1f).height(54.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(start = 20.dp, end = 8.dp)
+                ) {
+                    Box(Modifier.weight(1f)) {
+                        if (query.isEmpty()) {
+                            Text(
+                                "Search",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodyLarge
+                            )
+                        }
+                        BasicTextField(
+                            value = query,
+                            onValueChange = viewModel::onQueryChange,
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                color = MaterialTheme.colorScheme.onSurface
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(
+                                onSearch = { viewModel.recordSearch() }
+                            ),
+                            modifier = Modifier.fillMaxWidth().focusRequester(focusRequester)
+                        )
+                    }
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { viewModel.onQueryChange("") }) {
+                            Icon(Icons.Filled.Close, contentDescription = "Clear search")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistoryChip(entry: String, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = CircleShape,
+        modifier = Modifier.pressScale(interaction)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+    ) {
+        Text(
+            entry,
+            style = MaterialTheme.typography.labelLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp)
+        )
     }
 }
 
@@ -334,27 +463,44 @@ private fun SectionLabel(text: String) {
     )
 }
 
+/**
+ * Avatar+name contact result, no phone/message icons: tap opens the
+ * contact, long-press quick-calls via the SIM picker.
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SuggestedContactRow(contact: ContactSummary, onOpenContact: (Long) -> Unit) {
-    val context = LocalContext.current
+private fun ContactResultRow(contact: ContactSummary, onOpenContact: (Long) -> Unit) {
     val launchCall = rememberCallLauncher()
-    ContactRow(
-        name = contact.displayName,
-        subtitle = contact.primaryNumber?.let { number ->
-            if (contact.callCount > 0) "$number · ${contact.callCount} calls" else number
-        } ?: if (contact.isFavorite) "Favorite" else null,
-        photoUri = contact.photoUri,
-        isFavorite = contact.isFavorite,
-        onClick = { onOpenContact(contact.id) },
-        onCall = contact.primaryNumber?.let { number ->
-            { launchCall(number, contact.id) }
-        },
-        onMessage = contact.primaryNumber?.let { number ->
-            { CallActions.sendMessage(context, number) }
-        }
-    )
+    val interaction = remember { MutableInteractionSource() }
+    val number = contact.primaryNumber?.takeIf { it.isNotBlank() }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().pressScale(interaction)
+            .combinedClickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = { onOpenContact(contact.id) },
+                onLongClick = number?.let { { launchCall(it, contact.id) } }
+            )
+            .padding(horizontal = 4.dp, vertical = 7.dp)
+    ) {
+        CairnAvatar(contact.displayName, contact.photoUri, size = 44.dp)
+        Spacer(Modifier.width(14.dp))
+        Text(
+            contact.displayName,
+            style = MaterialTheme.typography.titleMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+    }
 }
 
+/**
+ * Call result row with no phone icon: tap opens the call detail,
+ * long-press calls back via the SIM picker.
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun GroupedCallRow(
     call: CallLogEntity,
@@ -362,8 +508,10 @@ private fun GroupedCallRow(
     showHeader: Boolean,
     onOpenCall: (Long) -> Unit
 ) {
-    val context = LocalContext.current
     val launchCall = rememberCallLauncher()
+    val interaction = remember { MutableInteractionSource() }
+    val name = call.contactNameSnapshot?.takeIf { it.isNotBlank() } ?: call.rawNumber
+    val missed = call.callType == CallType.MISSED || call.callType == CallType.REJECTED
     Column {
         if (showHeader) {
             Text(
@@ -373,14 +521,57 @@ private fun GroupedCallRow(
                 modifier = Modifier.padding(top = 10.dp, bottom = 2.dp)
             )
         }
-        CallHistoryRow(
-            name = call.contactNameSnapshot?.takeIf { it.isNotBlank() } ?: call.rawNumber,
-            number = call.rawNumber,
-            type = call.callType,
-            timestampEpoch = call.timestampEpoch,
-            durationSeconds = call.durationSeconds,
-            onClick = { onOpenCall(call.id) },
-            onCallBack = { launchCall(call.rawNumber, call.contactId) }
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().pressScale(interaction)
+                .combinedClickable(
+                    interactionSource = interaction,
+                    indication = null,
+                    onClick = { onOpenCall(call.id) },
+                    onLongClick = {
+                        if (call.rawNumber.isNotBlank()) {
+                            launchCall(call.rawNumber, call.contactId)
+                        }
+                    }
+                )
+                .padding(horizontal = 4.dp, vertical = 7.dp)
+        ) {
+            CairnAvatar(name, size = 44.dp)
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    name,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (missed) CairnColors.danger
+                    else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        callTypeIcon(call.callType),
+                        contentDescription = callTypeLabel(call.callType),
+                        tint = callTypeColor(call.callType),
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    val duration = PhoneGrouping.formatDuration(call.durationSeconds)
+                    Text(
+                        buildString {
+                            append(callTypeLabel(call.callType))
+                            append(" · ")
+                            append(PhoneGrouping.formatCallTime(call.timestampEpoch))
+                            if (duration.isNotEmpty()) { append(" · "); append(duration) }
+                            if (call.rawNumber.isNotBlank() && call.rawNumber != name) {
+                                append(" · "); append(call.rawNumber)
+                            }
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
     }
 }

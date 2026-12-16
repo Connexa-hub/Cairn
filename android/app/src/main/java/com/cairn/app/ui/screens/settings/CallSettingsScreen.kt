@@ -19,7 +19,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -34,6 +36,7 @@ import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Movie
@@ -117,6 +120,7 @@ class CallSettingsViewModel @Inject constructor(
     fun setSimSelectionMode(mode: String) = set { preferencesRepository.setSimSelectionMode(mode) }
     fun setCallerIdDisplay(value: String) = set { preferencesRepository.setCallerIdDisplay(value) }
     fun setVibrateOnCall(on: Boolean) = set { preferencesRepository.setVibrateOnCall(on) }
+    fun setStartRoute(route: String) = set { preferencesRepository.setStartRoute(route) }
 
     fun importWallpaper(context: Context, uri: Uri) {
         viewModelScope.launch {
@@ -214,6 +218,7 @@ fun CallSettingsScreen(
         }
     }
 
+    var startRoutePickerOpen by remember { mutableStateOf(false) }
     var simPickerOpen by remember { mutableStateOf(false) }
     var callerIdPickerOpen by remember { mutableStateOf(false) }
     var forwardingCode by remember { mutableStateOf<Pair<String, String>?>(null) } // code prefix to label
@@ -223,6 +228,8 @@ fun CallSettingsScreen(
     Column(
         Modifier
             .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 20.dp)
     ) {
@@ -249,6 +256,22 @@ fun CallSettingsScreen(
                         Icon(Icons.Default.Close, contentDescription = "Dismiss")
                     }
                 }
+            }
+        }
+
+        SettingsSection("General") {
+            CairnCard {
+                SettingsNavRow(
+                    icon = Icons.Default.Home,
+                    title = "Open Cairn to",
+                    subtitle = "The screen Cairn shows when it opens",
+                    value = when (preferences.startRoute) {
+                        "contacts" -> "Contacts"
+                        "home" -> "Home"
+                        "dialpad" -> "Dialpad"
+                        else -> "Recents"
+                    }
+                ) { startRoutePickerOpen = true }
             }
         }
 
@@ -569,7 +592,7 @@ fun CallSettingsScreen(
                     }
                     Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = CircleShape) {
                         Text(
-                            "v1.2.0",
+                            "v1.3.0",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
@@ -581,6 +604,20 @@ fun CallSettingsScreen(
         Spacer(Modifier.height(24.dp))
     }
 
+    if (startRoutePickerOpen) {
+        SettingsChoiceDialog(
+            title = "Open Cairn to",
+            options = listOf(
+                "recents" to "Recents",
+                "contacts" to "Contacts",
+                "home" to "Home",
+                "dialpad" to "Dialpad"
+            ),
+            selected = preferences.startRoute,
+            onSelect = viewModel::setStartRoute,
+            onDismiss = { startRoutePickerOpen = false }
+        )
+    }
     if (simPickerOpen) {
         SettingsChoiceDialog(
             title = "SIM selection",

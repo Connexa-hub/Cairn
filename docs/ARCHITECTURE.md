@@ -318,9 +318,9 @@ secrets, Render deployment, on-device testing with real data, Play Store
 submission, instrumented (on-device) tests, and polish such as heatmap
 chart rendering. See `RELEASE.md` for the exact remaining steps.
 
-**1.2.0 (Recents|Contacts tabs, SIM selection, native editor, dual settings, themes/accent, flagship call screen) on top of 1.1.0 (merged PR #2):**
+**1.3.0 (reference-faithful layout/transition pass, start-route setting) on top of 1.2.0 (merged PR #3):** compact bottom-left pill + round action button, All|Missed underline tabs, no-scrim sliding dialpad sheet, status-bar insets fixed. **1.2.0 (Recents|Contacts tabs, SIM selection, native editor, dual settings, themes/accent, flagship call screen) on top of 1.1.0 (merged PR #2):**
 full black/white/green redesign of every screen, dialer with T9 search,
 default-phone-app (telecom) integration, home-screen widget, grouped
 contacts/history/detail, and `PhoneGrouping` unit tests. Version is
-1.2.0 / versionCode 3. Signing, Render deployment, and any Play listing
+1.3.0 / versionCode 4. Signing, Render deployment, and any Play listing
 remain owner steps — none of them are done.

@@ -27,9 +27,16 @@ cairn/
 - **Run the backend** (optional, only needed for cross-device encrypted
   backup) → see [`backend/README.md`](backend/README.md).
 
-## What's in 1.2
+## What's in 1.3
 
-Version 1.2.0 makes Cairn feel like the phone app it replaces: Recents |
+Version 1.3.0 is a pixel-faithful layout/transition pass matching the
+stock dialer: compact bottom-left Recents|Contacts pill with a separate
+round dialpad/+ button, centered All | Missed Calls underline tabs,
+avatar-free Recents rows, a no-scrim dialpad sheet that slides over
+Recents with plain keys and one combined SIM1|SIM2 pill, reference-style
+Contacts and Search (history chips, bottom search pill), a user-chosen
+start screen (Recents/Contacts/Home/Dialpad), and status-bar insets
+fixed everywhere. 1.2.0 makes Cairn feel like the phone app it replaces: Recents |
 Contacts pill tabs with a pull-up dialpad, dual-SIM selection on every
 call, swipe + long-press actions in Recents, a Cairn-native contact
 editor that writes through to the system address book, separate Call
@@ -91,9 +98,8 @@ Full detail in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) §6–7.
 
 ## Project status
 
-**v1.2.0 (versionCode 3) — Recents/Contacts tabs, SIM selection, native
-editor, dual settings, themes/accent, flagship call screen; pending
-device testing of the new call flows.** v1.1.0 merged via PR #2 with
+**v1.3.0 (versionCode 4) — reference-faithful layout/transitions,
+start-route setting, on top of v1.2.0 (merged PR #3, CI green).** v1.1.0 merged via PR #2 with
 green Android CI. v1.0.0 was verified
 end to end on 2026-12-16 (`assembleDebug`, `assembleRelease` with R8,
 `lintDebug` 0 errors, JVM unit tests, backend pytest + Docker build, all

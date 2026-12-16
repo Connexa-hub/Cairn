@@ -12,6 +12,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,7 +20,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -27,30 +27,25 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.CallMissed
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Dialpad
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.People
-import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -67,39 +62,30 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cairn.app.data.local.dao.ContactSummary
 import com.cairn.app.data.local.dao.TagCount
-import com.cairn.app.domain.PhoneGrouping
-import com.cairn.app.telephony.CallActions
 import com.cairn.app.telephony.rememberCallLauncher
-import com.cairn.app.ui.components.ContactDisplay
-import com.cairn.app.ui.components.SearchSettingsPill
-import com.cairn.app.ui.components.rememberCairnPreferences
 import com.cairn.app.ui.components.CairnAvatar
 import com.cairn.app.ui.components.CairnCard
-import com.cairn.app.ui.components.ContactRow
+import com.cairn.app.ui.components.ContactDisplay
 import com.cairn.app.ui.components.EmptyState
 import com.cairn.app.ui.components.PillButton
-import com.cairn.app.ui.components.PillTabs
-import com.cairn.app.ui.components.SearchPill
+import com.cairn.app.ui.components.SearchSettingsPill
 import com.cairn.app.ui.components.SectionHeader
 import com.cairn.app.ui.components.pressScale
+import com.cairn.app.ui.components.rememberCairnPreferences
 import com.cairn.app.ui.screens.tags.parseTagColor
 import com.cairn.app.ui.theme.CairnColors
 import kotlinx.coroutines.launch
 import java.util.Locale
-
-private enum class ContactsTab(val label: String) {
-    ALL("All"), FAVORITES("Favorites"), FREQUENT("Frequent"),
-    RECENT("Recent"), GROUPS("Groups")
-}
 
 private enum class SmartGroup(val label: String) {
     FAVORITES("Favorites"), FREQUENT("Frequent"), RECENT("Recent"), MISSED("Missed calls")
@@ -110,11 +96,17 @@ private sealed interface GroupSelection {
     data class User(val group: TagCount) : GroupSelection
 }
 
+/** Bottom clearance so list content never hides under the overlay pill. */
+private val OverlayBottomPadding = 100.dp
+
 /**
- * Contacts, rebuilt as a real phone-app address book: huge header, instant
- * search, pill tabs (All / Favorites / Frequent / Recent / Groups), A–Z
- * sticky sections with a fast-scroll rail, and chunky avatar rows with
- * one-tap call/message.
+ * Contacts like the reference dialer: small left title + count, top-right
+ * Search+Settings pill, My Profile / My Groups rows, then avatar+name-only
+ * rows with a visible A–Z scrub rail. No search bar, no filter pills, no
+ * phone/message icons, no in-screen FAB (the NavHost overlay circle adds).
+ * Tap a row opens the contact; long-press quick-calls (SIM picker).
+ * Favorites / frequent / recent / missed / user groups live behind
+ * My Groups so nothing is orphaned.
  */
 @Composable
 fun ContactsScreen(
@@ -128,10 +120,9 @@ fun ContactsScreen(
     viewModel: ContactsViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val allNumbers by viewModel.allNumbers.collectAsStateWithLifecycle()
-    val context = LocalContext.current
     val prefs = rememberCairnPreferences()
     val launchCall = rememberCallLauncher()
+    val locale = LocalConfiguration.current.locales[0]
 
     // Contacts Settings preferences: display filter, duplicates, sort, name format.
     val displayedAll = remember(
@@ -149,7 +140,6 @@ fun ContactsScreen(
             )
         }
     }
-    val displayedFavorites = remember(displayedAll) { displayedAll.filter { it.isFavorite } }
     fun formatted(contacts: List<ContactSummary>): List<ContactSummary> =
         contacts.map { contact ->
             contact.copy(
@@ -160,227 +150,115 @@ fun ContactsScreen(
             )
         }
 
-    var tab by rememberSaveable { mutableStateOf(ContactsTab.ALL) }
-    var query by rememberSaveable { mutableStateOf("") }
+    var showGroups by rememberSaveable { mutableStateOf(false) }
     var selection by remember { mutableStateOf<GroupSelection?>(null) }
 
-    BackHandler(enabled = selection != null && query.isBlank()) { selection = null }
+    BackHandler(enabled = selection != null) { selection = null }
+    BackHandler(enabled = selection == null && showGroups) { showGroups = false }
 
-    val numbersByContact = remember(allNumbers) {
-        allNumbers.groupBy({ it.contactId }, { it.number })
-    }
-    val searchResults = remember(query, displayedAll, numbersByContact) {
-        if (query.isBlank()) emptyList()
-        else displayedAll.filter { contact ->
-            matchesQuery(query, contact, numbersByContact[contact.id].orEmpty())
-        }
+    val mode = when {
+        selection != null -> "group-detail"
+        showGroups -> "groups"
+        else -> "all"
     }
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = WindowInsets.statusBars,
-        floatingActionButton = {
-            Surface(
-                color = MaterialTheme.colorScheme.primary, shape = CircleShape,
-                shadowElevation = 12.dp,
-                modifier = Modifier.size(64.dp).clickable(onClick = onAddContact)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        Icons.Filled.Add, contentDescription = "Create contact",
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(32.dp)
-                    )
+    Column(
+        Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .padding(top = 10.dp)
+    ) {
+        AnimatedContent(
+            targetState = mode,
+            transitionSpec = {
+                (fadeIn(tween(220)) + slideInHorizontally(tween(220)) { it / 12 })
+                    .togetherWith(fadeOut(tween(160)) + slideOutHorizontally(tween(160)) { -it / 12 })
+            },
+            label = "contactsMode",
+            modifier = Modifier.weight(1f)
+        ) { current ->
+            when (current) {
+                "group-detail" -> {
+                    val sel = selection
+                    if (sel == null) {
+                        GroupsPane(
+                            state = state,
+                            onBack = { showGroups = false },
+                            onSelect = { selection = it },
+                            onOpenGroups = onOpenGroups,
+                            onOpenSearch = onOpenSearch,
+                            onOpenSettings = onOpenSettings
+                        )
+                    } else {
+                        GroupDetailList(
+                            selection = sel,
+                            state = state,
+                            viewModel = viewModel,
+                            formatted = ::formatted,
+                            onBack = { selection = null },
+                            onOpenContact = onOpenContact,
+                            onCall = { number, contactId -> launchCall(number, contactId) }
+                        )
+                    }
                 }
-            }
-        }
-    ) { padding ->
-        Column(
-            Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(top = 16.dp)
-        ) {
-            // Header: huge title + live counts + dialpad shortcut.
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("Contacts", style = MaterialTheme.typography.displayMedium)
-                    Text(
-                        when {
-                            !state.loaded -> "Loading your people…"
-                            displayedAll.isEmpty() -> "Nobody here yet"
-                            else -> buildString {
-                                append("%,d people".format(androidx.compose.ui.platform.LocalConfiguration.current.locales[0], displayedAll.size))
-                                if (state.favorites.isNotEmpty()) {
-                                    append(" · ${state.favorites.size} favorites")
-                                }
-                            }
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                SearchSettingsPill(
-                    onSearch = onOpenSearch,
-                    onSettings = onOpenSettings,
-                    settingsDescription = "Contacts settings"
+                "groups" -> GroupsPane(
+                    state = state,
+                    onBack = { showGroups = false },
+                    onSelect = { selection = it },
+                    onOpenGroups = onOpenGroups,
+                    onOpenSearch = onOpenSearch,
+                    onOpenSettings = onOpenSettings
                 )
-            }
-
-            Spacer(Modifier.height(16.dp))
-            SearchPill(
-                query = query,
-                onQueryChange = { query = it },
-                placeholder = "Search name or number",
-                modifier = Modifier.padding(horizontal = 20.dp)
-            )
-            Spacer(Modifier.height(14.dp))
-            PillTabs(
-                tabs = ContactsTab.entries.map { it.label },
-                selectedIndex = tab.ordinal,
-                onSelect = { index ->
-                    tab = ContactsTab.entries[index]
-                    if (tab != ContactsTab.GROUPS) selection = null
-                },
-                modifier = Modifier.padding(horizontal = 20.dp)
-            )
-            Spacer(Modifier.height(8.dp))
-
-            if (tab == ContactsTab.ALL && query.isBlank()) {
-                Column(
-                    Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    ProfileGroupsRow(
-                        icon = Icons.Filled.Person,
-                        title = "My Profile",
-                        subtitle = prefs.authEmail ?: "Your Cairn profile card",
-                        onClick = onOpenProfile
-                    )
-                    ProfileGroupsRow(
-                        icon = Icons.Filled.Groups,
-                        title = "My Groups",
-                        subtitle = if (state.groups.isEmpty()) "No groups yet"
-                        else "${state.groups.size} ${if (state.groups.size == 1) "group" else "groups"}",
-                        onClick = { tab = ContactsTab.GROUPS }
-                    )
-                }
-                Spacer(Modifier.height(6.dp))
-            }
-
-            val modeKey = when {
-                query.isNotBlank() -> "search"
-                tab == ContactsTab.GROUPS && selection != null -> "group-detail"
-                else -> "tab-${tab.name}"
-            }
-            AnimatedContent(
-                targetState = modeKey,
-                transitionSpec = {
-                    (fadeIn(tween(220)) + slideInHorizontally(tween(220)) { it / 12 })
-                        .togetherWith(fadeOut(tween(160)) + slideOutHorizontally(tween(160)) { -it / 12 })
-                },
-                label = "contactsMode",
-                modifier = Modifier.weight(1f)
-            ) { mode ->
-                when {
-                    !state.loaded -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                    }
-                    mode == "search" -> SearchResults(
-                        query = query,
-                        results = searchResults,
-                        onClearSearch = { query = "" },
-                        onOpenContact = onOpenContact,
-                        onCall = { number, contactId -> launchCall(number, contactId) },
-                        onMessage = { CallActions.sendMessage(context, it) }
-                    )
-                    mode == "group-detail" -> {
-                        val sel = selection
-                        if (sel == null) {
-                            GroupsOverview(state, { selection = it }, onOpenGroups)
-                        } else {
-                            GroupDetailList(
-                                selection = sel,
-                                state = state,
-                                viewModel = viewModel,
-                                onBack = { selection = null },
-                                onOpenContact = onOpenContact,
-                                onCall = { number, contactId -> launchCall(number, contactId) },
-                                onMessage = { CallActions.sendMessage(context, it) }
-                            )
-                        }
-                    }
-                    tab == ContactsTab.GROUPS -> GroupsOverview(
-                        state = state,
-                        onSelect = { selection = it },
-                        onOpenGroups = onOpenGroups
-                    )
-                    tab == ContactsTab.FREQUENT || tab == ContactsTab.RECENT -> RankedList(
-                        tab = tab,
-                        contacts = formatted(if (tab == ContactsTab.FREQUENT) state.frequent else state.recent),
-                        onOpenContact = onOpenContact,
-                        onCall = { number, contactId -> launchCall(number, contactId) },
-                        onMessage = { CallActions.sendMessage(context, it) }
-                    )
-                    else -> {
-                        val contacts = if (tab == ContactsTab.FAVORITES) displayedFavorites else displayedAll
-                        if (contacts.isEmpty()) {
-                            LazyColumn(Modifier.fillMaxSize()) {
-                                item {
-                                    if (tab == ContactsTab.FAVORITES) {
-                                        EmptyState(
-                                            icon = Icons.Filled.Star,
-                                            title = "No favorites yet",
-                                            message = "Star the people you call most and they'll live here, one tap away.",
-                                            actionLabel = "View all contacts",
-                                            onAction = { tab = ContactsTab.ALL }
-                                        )
-                                    } else {
-                                        EmptyState(
-                                            icon = Icons.Filled.People,
-                                            title = "No contacts yet",
-                                            message = "Import your address book and your people will show up here with photos, numbers and call history.",
-                                            actionLabel = "Open dialpad",
-                                            onAction = onOpenDialer
-                                        )
-                                    }
-                                }
-                            }
-                        } else {
-                            AlphaContactList(
-                                contacts = contacts,
-                                letterFor = { contact ->
-                                    ContactDisplay.sectionLetterFor(
-                                        ContactDisplay.sortKey(
-                                            contact.displayName, contact.firstName,
-                                            contact.lastName, prefs.sortByLastName
-                                        )
-                                    )
+                else -> Column(Modifier.fillMaxSize()) {
+                    // Header: small left title + count, Search+Settings pill right.
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Contacts", style = MaterialTheme.typography.headlineSmall)
+                            Text(
+                                when {
+                                    !state.loaded -> "Loading your people…"
+                                    displayedAll.size == 1 -> "1 contact"
+                                    else -> "%,d contacts".format(locale, displayedAll.size)
                                 },
-                                onOpenContact = onOpenContact,
-                                onCall = { number, contactId -> launchCall(number, contactId) },
-                                onMessage = { CallActions.sendMessage(context, it) }
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                        SearchSettingsPill(
+                            onSearch = onOpenSearch,
+                            onSettings = onOpenSettings,
+                            settingsDescription = "Contacts settings"
+                        )
                     }
+                    Spacer(Modifier.height(10.dp))
+                    AlphaContactList(
+                        contacts = displayedAll,
+                        loaded = state.loaded,
+                        profileSubtitle = prefs.authEmail ?: "Your Cairn profile card",
+                        groupsSubtitle = if (state.groups.isEmpty()) "Favorites, frequent and more"
+                        else "${state.groups.size} ${if (state.groups.size == 1) "group" else "groups"}",
+                        letterFor = { contact ->
+                            ContactDisplay.sectionLetterFor(
+                                ContactDisplay.sortKey(
+                                    contact.displayName, contact.firstName,
+                                    contact.lastName, prefs.sortByLastName
+                                )
+                            )
+                        },
+                        onOpenProfile = onOpenProfile,
+                        onOpenGroups = { showGroups = true },
+                        onOpenContact = onOpenContact,
+                        onCall = { number, contactId -> launchCall(number, contactId) },
+                        onOpenDialer = onOpenDialer,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
         }
     }
-}
-
-private fun matchesQuery(query: String, contact: ContactSummary, numbers: List<String>): Boolean {
-    val q = query.trim()
-    if (contact.displayName.contains(q, ignoreCase = true)) return true
-    val digits = q.filter { it.isDigit() }
-    if (digits.isEmpty()) return false
-    val all = numbers + listOfNotNull(contact.primaryNumber)
-    if (all.any { it.filter { ch -> ch.isDigit() }.contains(digits) }) return true
-    // T9: typing 328 finds David.
-    return PhoneGrouping.dialerMatches(digits, contact.displayName, contact.primaryNumber)
 }
 
 internal fun contactSubtitle(contact: ContactSummary): String {
@@ -390,36 +268,62 @@ internal fun contactSubtitle(contact: ContactSummary): String {
     return if (label != null) "$label · $number" else number
 }
 
+/**
+ * Reference contact row: colored/photo avatar + name only. Tap opens the
+ * contact detail; long-press quick-calls via the SIM picker when a number
+ * exists. No number subtitle, no phone/message icons.
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SummaryRow(
+private fun NameOnlyRow(
     contact: ContactSummary,
-    subtitle: String,
     onOpenContact: (Long) -> Unit,
     onCall: (String, Long) -> Unit,
-    onMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    ContactRow(
-        name = contact.displayName,
-        subtitle = subtitle,
-        photoUri = contact.photoUri,
-        isFavorite = contact.isFavorite,
-        onClick = { onOpenContact(contact.id) },
-        onCall = contact.primaryNumber?.takeIf { it.isNotBlank() }?.let { number -> { onCall(number, contact.id) } },
-        onMessage = contact.primaryNumber?.takeIf { it.isNotBlank() }?.let { number -> { onMessage(number) } },
-        modifier = modifier
-    )
+    val interaction = remember { MutableInteractionSource() }
+    val number = contact.primaryNumber?.takeIf { it.isNotBlank() }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier.fillMaxWidth().pressScale(interaction)
+            .combinedClickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = { onOpenContact(contact.id) },
+                onLongClick = number?.let { { onCall(it, contact.id) } }
+            )
+            .padding(horizontal = 4.dp, vertical = 7.dp)
+    ) {
+        CairnAvatar(contact.displayName, contact.photoUri, size = 44.dp)
+        Spacer(Modifier.width(14.dp))
+        Text(
+            contact.displayName,
+            style = MaterialTheme.typography.titleMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+    }
 }
 
-/** A–Z list with sticky letter headers and a tap/drag fast-scroll rail. */
-@OptIn(ExperimentalFoundationApi::class)
+/**
+ * A–Z list: My Profile / My Groups rows first, then name-only rows grouped
+ * under tiny letter headers, with a visible tap/drag fast-scroll rail on
+ * the right edge.
+ */
 @Composable
 private fun AlphaContactList(
     contacts: List<ContactSummary>,
-    letterFor: (ContactSummary) -> String = { PhoneGrouping.sectionLetter(it.displayName) },
+    loaded: Boolean,
+    profileSubtitle: String,
+    groupsSubtitle: String,
+    letterFor: (ContactSummary) -> String,
+    onOpenProfile: () -> Unit,
+    onOpenGroups: () -> Unit,
     onOpenContact: (Long) -> Unit,
     onCall: (String, Long) -> Unit,
-    onMessage: (String) -> Unit
+    onOpenDialer: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val sections = remember(contacts, letterFor) {
         contacts.groupBy { letterFor(it) }
@@ -428,10 +332,11 @@ private fun AlphaContactList(
             .map { it.key to it.value }
     }
     val letters = remember(sections) { sections.map { it.first } }
-    // Flat LazyColumn index of each section header (header + its rows).
+    // Flat LazyColumn index of each section header. The list starts with the
+    // My Profile and My Groups items, so section indices are offset by two.
     val letterIndex = remember(sections) {
         val map = LinkedHashMap<String, Int>()
-        var index = 0
+        var index = 2
         sections.forEach { (letter, rows) ->
             map[letter] = index
             index += 1 + rows.size
@@ -447,48 +352,82 @@ private fun AlphaContactList(
         letterIndex.entries.lastOrNull { it.value <= listState.firstVisibleItemIndex }?.key
     }
 
-    Box(Modifier.fillMaxSize()) {
+    Box(modifier.fillMaxWidth()) {
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 20.dp, end = 44.dp, top = 4.dp, bottom = 28.dp)
+            contentPadding = PaddingValues(
+                start = 20.dp, end = 40.dp, top = 2.dp, bottom = OverlayBottomPadding
+            )
         ) {
-            sections.forEach { (letter, rows) ->
-                stickyHeader(key = "section-$letter", contentType = "section") {
+            item(key = "my-profile", contentType = "profile") {
+                ProfileGroupsRow(
+                    icon = Icons.Filled.Person,
+                    title = "My Profile",
+                    subtitle = profileSubtitle,
+                    onClick = onOpenProfile
+                )
+            }
+            item(key = "my-groups", contentType = "profile") {
+                ProfileGroupsRow(
+                    icon = Icons.Filled.Groups,
+                    title = "My Groups",
+                    subtitle = groupsSubtitle,
+                    onClick = onOpenGroups
+                )
+            }
+            when {
+                !loaded -> item(key = "loading") {
                     Box(
-                        Modifier.fillMaxWidth()
-                            .background(MaterialTheme.colorScheme.background)
-                            .padding(top = 14.dp, bottom = 4.dp)
+                        Modifier.fillMaxWidth().padding(vertical = 40.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            letter,
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.ExtraBold
-                        )
+                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                     }
                 }
-                items(rows, key = { it.id }, contentType = { "contact" }) { contact ->
-                    SummaryRow(
-                        contact = contact,
-                        subtitle = contactSubtitle(contact),
-                        onOpenContact = onOpenContact,
-                        onCall = onCall,
-                        onMessage = onMessage,
-                        modifier = Modifier.animateItem()
+                contacts.isEmpty() -> item(key = "empty") {
+                    EmptyState(
+                        icon = Icons.Filled.People,
+                        title = "No contacts yet",
+                        message = "Import your address book and your people will show up here.",
+                        actionLabel = "Open dialpad",
+                        onAction = onOpenDialer
                     )
+                }
+                else -> sections.forEach { (letter, rows) ->
+                    item(key = "section-$letter", contentType = "section") {
+                        Text(
+                            letter,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(
+                                start = 58.dp, top = 16.dp, bottom = 2.dp
+                            )
+                        )
+                    }
+                    items(rows, key = { it.id }, contentType = { "contact" }) { contact ->
+                        NameOnlyRow(
+                            contact = contact,
+                            onOpenContact = onOpenContact,
+                            onCall = onCall,
+                            modifier = Modifier.animateItem()
+                        )
+                    }
                 }
             }
         }
 
-        if (letters.size > 3) {
-            // Fast-scroll rail: tap or drag a letter to jump to that section.
+        if (letters.size > 1) {
+            // Fast-scroll rail on the right edge: tap or drag a letter to
+            // jump to that section. Bottom padding keeps it clear of the
+            // overlay pill.
             Column(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
-                    .fillMaxHeight(0.88f)
-                    .width(30.dp)
-                    .padding(end = 4.dp)
+                    .fillMaxHeight()
+                    .width(26.dp)
+                    .padding(top = 4.dp, bottom = OverlayBottomPadding, end = 2.dp)
                     .pointerInput(letters) {
                         awaitPointerEventScope {
                             while (true) {
@@ -522,7 +461,7 @@ private fun AlphaContactList(
                     ) {
                         Text(
                             letter,
-                            style = MaterialTheme.typography.labelSmall,
+                            fontSize = 10.sp,
                             fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.SemiBold,
                             color = if (isActive) MaterialTheme.colorScheme.primary
                             else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -538,7 +477,7 @@ private fun AlphaContactList(
                     color = MaterialTheme.colorScheme.primary,
                     shape = CircleShape,
                     shadowElevation = 10.dp,
-                    modifier = Modifier.align(Alignment.CenterEnd).padding(end = 48.dp).size(76.dp)
+                    modifier = Modifier.align(Alignment.CenterEnd).padding(end = 44.dp).size(72.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Text(
@@ -553,115 +492,55 @@ private fun AlphaContactList(
     }
 }
 
+/** My Groups pane: smart groups (incl. Favorites) + user groups overview. */
 @Composable
-private fun SearchResults(
-    query: String,
-    results: List<ContactSummary>,
-    onClearSearch: () -> Unit,
-    onOpenContact: (Long) -> Unit,
-    onCall: (String, Long) -> Unit,
-    onMessage: (String) -> Unit
+private fun GroupsPane(
+    state: ContactsUiState,
+    onBack: () -> Unit,
+    onSelect: (GroupSelection) -> Unit,
+    onOpenGroups: () -> Unit,
+    onOpenSearch: () -> Unit,
+    onOpenSettings: () -> Unit
 ) {
-    LazyColumn(
-        Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp)
-    ) {
-        if (results.isEmpty()) {
-            item {
-                EmptyState(
-                    icon = Icons.Filled.Search,
-                    title = "No matches for \"$query\"",
-                    message = "Try a different name, or type part of a phone number.",
-                    actionLabel = "Clear search",
-                    onAction = onClearSearch
-                )
-            }
-        } else {
-            item {
-                SectionHeader(
-                    text = "${results.size} ${if (results.size == 1) "result" else "results"}",
-                    modifier = Modifier.padding(vertical = 8.dp)
-                )
-            }
-            items(results, key = { it.id }, contentType = { "contact" }) { contact ->
-                SummaryRow(
-                    contact = contact,
-                    subtitle = contactSubtitle(contact),
-                    onOpenContact = onOpenContact,
-                    onCall = onCall,
-                    onMessage = onMessage,
-                    modifier = Modifier.animateItem()
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun RankedList(
-    tab: ContactsTab,
-    contacts: List<ContactSummary>,
-    onOpenContact: (Long) -> Unit,
-    onCall: (String, Long) -> Unit,
-    onMessage: (String) -> Unit
-) {
-    LazyColumn(
-        Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp)
-    ) {
-        if (contacts.isEmpty()) {
-            item {
-                EmptyState(
-                    icon = if (tab == ContactsTab.FREQUENT) Icons.Filled.TrendingUp else Icons.Filled.History,
-                    title = if (tab == ContactsTab.FREQUENT) "No frequent contacts yet" else "No recent contacts yet",
-                    message = "Once calls are archived, the people you talk to most will rank here automatically."
-                )
-            }
-        } else {
-            item {
-                SectionHeader(
-                    text = if (tab == ContactsTab.FREQUENT) "Most called" else "Recently called",
-                    modifier = Modifier.padding(vertical = 8.dp)
-                )
-            }
-            itemsIndexed(contacts, key = { _, it -> it.id }, contentType = { _, _ -> "contact" }) { index, contact ->
-                val rank = index + 1
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.animateItem()
-                ) {
-                    if (tab == ContactsTab.FREQUENT) {
-                        Text(
-                            "#$rank",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = if (rank <= 3) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.width(40.dp),
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                    Box(Modifier.weight(1f)) {
-                        SummaryRow(
-                            contact = contact,
-                            subtitle = when (tab) {
-                                ContactsTab.FREQUENT -> buildString {
-                                    append("${contact.callCount} ${if (contact.callCount == 1) "call" else "calls"}")
-                                    contact.primaryNumber?.takeIf { it.isNotBlank() }
-                                        ?.let { append(" · $it") }
-                                }
-                                else -> contact.lastCallEpoch?.let {
-                                    "Last call ${PhoneGrouping.formatCallDateTime(it)}"
-                                } ?: contactSubtitle(contact)
-                            },
-                            onOpenContact = onOpenContact,
-                            onCall = onCall,
-                            onMessage = onMessage
-                        )
-                    }
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant, shape = CircleShape,
+                modifier = Modifier.size(44.dp).clickable(onClick = onBack)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back to contacts"
+                    )
                 }
             }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text("My Groups", style = MaterialTheme.typography.headlineSmall)
+                Text(
+                    if (state.groups.isEmpty()) "Smart groups"
+                    else "${state.groups.size} ${if (state.groups.size == 1) "group" else "groups"}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            SearchSettingsPill(
+                onSearch = onOpenSearch,
+                onSettings = onOpenSettings,
+                settingsDescription = "Contacts settings"
+            )
         }
+        Spacer(Modifier.height(10.dp))
+        GroupsOverview(
+            state = state,
+            onSelect = onSelect,
+            onOpenGroups = onOpenGroups,
+            modifier = Modifier.weight(1f)
+        )
     }
 }
 
@@ -714,11 +593,14 @@ private fun SmartGroupCard(
 private fun GroupsOverview(
     state: ContactsUiState,
     onSelect: (GroupSelection) -> Unit,
-    onOpenGroups: () -> Unit
+    onOpenGroups: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     LazyColumn(
-        Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+        modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(
+            start = 20.dp, end = 20.dp, top = 8.dp, bottom = OverlayBottomPadding
+        ),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item { SectionHeader("Smart groups", modifier = Modifier.padding(top = 4.dp)) }
@@ -841,7 +723,6 @@ private fun GroupsOverview(
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
             )
         }
-        item { Spacer(Modifier.height(16.dp)) }
     }
 }
 
@@ -850,10 +731,10 @@ private fun GroupDetailList(
     selection: GroupSelection,
     state: ContactsUiState,
     viewModel: ContactsViewModel,
+    formatted: (List<ContactSummary>) -> List<ContactSummary>,
     onBack: () -> Unit,
     onOpenContact: (Long) -> Unit,
-    onCall: (String, Long) -> Unit,
-    onMessage: (String) -> Unit
+    onCall: (String, Long) -> Unit
 ) {
     val (title, color, smartContacts) = when (selection) {
         is GroupSelection.Smart -> Triple(
@@ -885,7 +766,7 @@ private fun GroupDetailList(
     } else {
         null
     }
-    val members = smartContacts ?: userMembers.orEmpty()
+    val members = formatted(smartContacts ?: userMembers.orEmpty())
 
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -917,7 +798,9 @@ private fun GroupDetailList(
         }
         LazyColumn(
             Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp)
+            contentPadding = PaddingValues(
+                start = 20.dp, end = 20.dp, top = 8.dp, bottom = OverlayBottomPadding
+            )
         ) {
             if (members.isEmpty()) {
                 item {
@@ -929,22 +812,10 @@ private fun GroupDetailList(
                 }
             } else {
                 items(members, key = { it.id }, contentType = { "contact" }) { contact ->
-                    SummaryRow(
+                    NameOnlyRow(
                         contact = contact,
-                        subtitle = if (selection is GroupSelection.Smart &&
-                            selection.group == SmartGroup.MISSED
-                        ) {
-                            buildString {
-                                append("${contact.callCount} missed")
-                                contact.primaryNumber?.takeIf { it.isNotBlank() }
-                                    ?.let { append(" · $it") }
-                            }
-                        } else {
-                            contactSubtitle(contact)
-                        },
                         onOpenContact = onOpenContact,
                         onCall = onCall,
-                        onMessage = onMessage,
                         modifier = Modifier.animateItem()
                     )
                 }
@@ -969,13 +840,13 @@ private fun ProfileGroupsRow(
     ) {
         Surface(
             color = MaterialTheme.colorScheme.primaryContainer, shape = CircleShape,
-            modifier = Modifier.size(52.dp)
+            modifier = Modifier.size(44.dp)
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     icon, contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(26.dp)
+                    modifier = Modifier.size(23.dp)
                 )
             }
         }
