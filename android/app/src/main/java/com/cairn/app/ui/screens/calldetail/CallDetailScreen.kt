@@ -54,6 +54,8 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cairn.app.domain.PhoneGrouping
 import com.cairn.app.telephony.CallActions
+import com.cairn.app.telephony.rememberCallLauncher
+import com.cairn.app.ui.components.WhatsAppRoundAction
 import com.cairn.app.ui.components.CairnAvatar
 import com.cairn.app.ui.components.CairnCard
 import com.cairn.app.ui.components.PillButton
@@ -83,6 +85,7 @@ fun CallDetailScreen(
     val call by viewModel.call.collectAsStateWithLifecycle(initialValue = null)
     val contact by viewModel.contact.collectAsStateWithLifecycle(initialValue = null)
     val context = LocalContext.current
+    val launchCall = rememberCallLauncher()
 
     // Initialize the note field once the call loads, without clobbering
     // anything the user has typed (or later emissions after saving).
@@ -192,10 +195,11 @@ fun CallDetailScreen(
                     RoundAction(
                         icon = Icons.Filled.Call,
                         label = "Call back",
-                        onClick = { CallActions.placeCall(context, c.rawNumber) },
+                        onClick = { launchCall(c.rawNumber, c.contactId) },
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary
                     )
+                    WhatsAppRoundAction(number = c.rawNumber, size = 54.dp)
                     RoundAction(
                         icon = Icons.Filled.ChatBubble,
                         label = "Message",

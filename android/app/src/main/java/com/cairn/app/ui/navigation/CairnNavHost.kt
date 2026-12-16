@@ -54,6 +54,9 @@ import com.cairn.app.ui.screens.onboarding.OnboardingScreen
 import com.cairn.app.ui.screens.permissions.PermissionsScreen
 import com.cairn.app.ui.screens.search.SearchScreen
 import com.cairn.app.ui.screens.security.SecurityScreen
+import com.cairn.app.ui.screens.editor.ContactEditorScreen
+import com.cairn.app.ui.screens.settings.CallSettingsScreen
+import com.cairn.app.ui.screens.settings.ContactsSettingsScreen
 import com.cairn.app.ui.screens.settings.SettingsScreen
 import com.cairn.app.ui.screens.splash.SplashScreen
 import com.cairn.app.ui.screens.tags.TagsScreen
@@ -86,11 +89,18 @@ object Routes {
     const val APPEARANCE = "appearance"
     const val DB_HEALTH = "db_health"
     const val DIALER = "dialer?number={number}"
+    const val CALL_SETTINGS = "call_settings"
+    const val CONTACTS_SETTINGS = "contacts_settings"
+    const val EDITOR = "editor?contactId={contactId}&number={number}"
 
     fun contactDetail(id: Long) = "contact/$id"
     fun callDetail(id: Long) = "call/$id"
     fun dialer(number: String = "") =
         "dialer?number=" + URLEncoder.encode(number, "UTF-8")
+
+    /** Cairn-native editor: contactId 0 = create, number pre-fills a new contact. */
+    fun editor(contactId: Long = 0L, number: String = "") =
+        "editor?contactId=$contactId&number=" + URLEncoder.encode(number, "UTF-8")
 }
 
 private val AUTO_LOCK_EXEMPT_ROUTES = setOf(
@@ -100,7 +110,7 @@ private val AUTO_LOCK_EXEMPT_ROUTES = setOf(
 
 /** Top-level tabs that show the floating pill navigation. */
 private val MAIN_ROUTES = setOf(
-    Routes.HOME, Routes.CONTACTS, Routes.TIMELINE, Routes.DASHBOARD
+    Routes.HOME, Routes.CONTACTS, Routes.TIMELINE
 )
 
 @HiltViewModel
@@ -146,7 +156,7 @@ fun CairnNavHost(
             !prefs.onboardingDone -> Routes.ONBOARDING
             prefs.lockEnabled && initialRoute == null -> Routes.LOCK
             initialRoute != null -> initialRoute
-            else -> Routes.HOME
+            else -> Routes.TIMELINE
         }
         navController.navigate(destination) {
             popUpTo(Routes.SPLASH) { inclusive = true }
@@ -181,7 +191,7 @@ fun CairnNavHost(
                         System.currentTimeMillis() - since >= prefs.autoLockMinutes * 60_000L
                     ) {
                         navController.navigate(Routes.LOCK) {
-                            popUpTo(Routes.HOME) { inclusive = false }
+                            popUpTo(Routes.TIMELINE) { inclusive = false }
                             launchSingleTop = true
                         }
                     }
@@ -192,6 +202,8 @@ fun CairnNavHost(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
+
+    var recentsDialpadVisible by remember { mutableStateOf(false) }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -205,9 +217,16 @@ fun CairnNavHost(
                     currentRoute = currentRoute,
                     onHome = { navController.navigateTab(Routes.HOME) },
                     onContacts = { navController.navigateTab(Routes.CONTACTS) },
-                    onDialer = { navController.navigateSingleTop(Routes.dialer()) },
-                    onHistory = { navController.navigateTab(Routes.TIMELINE) },
-                    onDashboard = { navController.navigateTab(Routes.DASHBOARD) }
+                    onDialer = {
+                        // On Recents the center button pulls the dialpad sheet
+                        // up over the list; elsewhere it opens the dialer.
+                        if (currentRoute == Routes.TIMELINE) {
+                            recentsDialpadVisible = true
+                        } else {
+                            navController.navigateSingleTop(Routes.dialer())
+                        }
+                    },
+                    onRecents = { navController.navigateTab(Routes.TIMELINE) }
                 )
             }
         }
@@ -242,7 +261,7 @@ fun CairnNavHost(
 
             composable(Routes.PERMISSIONS) {
                 PermissionsScreen(onGranted = {
-                    navController.navigate(Routes.HOME) {
+                    navController.navigate(Routes.TIMELINE) {
                         popUpTo(Routes.PERMISSIONS) { inclusive = true }
                         launchSingleTop = true
                     }
@@ -255,7 +274,7 @@ fun CairnNavHost(
 
             composable(Routes.LOCK) {
                 LockScreen(onUnlocked = {
-                    navController.navigate(Routes.HOME) {
+                    navController.navigate(Routes.TIMELINE) {
                         popUpTo(Routes.LOCK) { inclusive = true }
                         launchSingleTop = true
                     }
@@ -283,14 +302,25 @@ fun CairnNavHost(
                 ContactsScreen(
                     onOpenContact = { id -> navController.navigateSingleTop(Routes.contactDetail(id)) },
                     onOpenDialer = { navController.navigateSingleTop(Routes.dialer()) },
-                    onOpenGroups = { navController.navigateSingleTop(Routes.TAGS) }
+                    onOpenGroups = { navController.navigateSingleTop(Routes.TAGS) },
+                    onOpenSearch = { navController.navigateSingleTop(Routes.SEARCH) },
+                    onOpenSettings = { navController.navigateSingleTop(Routes.CONTACTS_SETTINGS) },
+                    onAddContact = { navController.navigateSingleTop(Routes.editor()) }
                 )
             }
 
             composable(Routes.TIMELINE) {
                 TimelineScreen(
                     onOpenCall = { id -> navController.navigateSingleTop(Routes.callDetail(id)) },
-                    onOpenContact = { id -> navController.navigateSingleTop(Routes.contactDetail(id)) }
+                    onOpenContact = { id -> navController.navigateSingleTop(Routes.contactDetail(id)) },
+                    onOpenSearch = { navController.navigateSingleTop(Routes.SEARCH) },
+                    onOpenSettings = { navController.navigateSingleTop(Routes.CALL_SETTINGS) },
+                    onOpenHome = { navController.navigateTab(Routes.HOME) },
+                    onAddContact = { number ->
+                        navController.navigateSingleTop(Routes.editor(number = number))
+                    },
+                    dialpadVisible = recentsDialpadVisible,
+                    onDialpadVisibleChange = { recentsDialpadVisible = it }
                 )
             }
 
@@ -317,7 +347,40 @@ fun CairnNavHost(
                 DialerScreen(
                     initialNumber = entry.arguments?.getString("number").orEmpty(),
                     onOpenContact = { id -> navController.navigateSingleTop(Routes.contactDetail(id)) },
-                    onBack = { navController.popBackStack() }
+                    onBack = { navController.popBackStack() },
+                    onAddContact = { number ->
+                        navController.navigateSingleTop(Routes.editor(number = number))
+                    }
+                )
+            }
+
+            composable(Routes.CALL_SETTINGS) {
+                CallSettingsScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpenAppearance = { navController.navigateSingleTop(Routes.APPEARANCE) },
+                    onOpenSecurity = { navController.navigateSingleTop(Routes.SECURITY) },
+                    onOpenBackup = { navController.navigateSingleTop(Routes.BACKUP) }
+                )
+            }
+
+            composable(Routes.CONTACTS_SETTINGS) {
+                ContactsSettingsScreen(onBack = { navController.popBackStack() })
+            }
+
+            composable(
+                Routes.EDITOR,
+                arguments = listOf(
+                    navArgument("contactId") {
+                        type = NavType.LongType; defaultValue = 0L
+                    },
+                    navArgument("number") {
+                        type = NavType.StringType; nullable = true; defaultValue = ""
+                    }
+                )
+            ) {
+                ContactEditorScreen(
+                    onBack = { navController.popBackStack() },
+                    onSaved = { navController.popBackStack() }
                 )
             }
 
@@ -330,7 +393,9 @@ fun CairnNavHost(
                     onOpenDbHealth = { navController.navigateSingleTop(Routes.DB_HEALTH) },
                     onOpenTags = { navController.navigateSingleTop(Routes.TAGS) },
                     onOpenArchive = { navController.navigateSingleTop(Routes.ARCHIVE) },
-                    onOpenPermissions = { navController.navigateSingleTop(Routes.PERMISSIONS_SETTINGS) }
+                    onOpenPermissions = { navController.navigateSingleTop(Routes.PERMISSIONS_SETTINGS) },
+                    onOpenCallSettings = { navController.navigateSingleTop(Routes.CALL_SETTINGS) },
+                    onOpenContactsSettings = { navController.navigateSingleTop(Routes.CONTACTS_SETTINGS) }
                 )
             }
 
@@ -350,7 +415,10 @@ fun CairnNavHost(
                 ContactDetailScreen(
                     contactId = contactId,
                     onOpenCall = { id -> navController.navigateSingleTop(Routes.callDetail(id)) },
-                    onBack = { navController.popBackStack() }
+                    onBack = { navController.popBackStack() },
+                    onEditContact = { id ->
+                        navController.navigateSingleTop(Routes.editor(contactId = id))
+                    }
                 )
             }
 
@@ -393,8 +461,10 @@ fun CairnNavHost(
 }
 
 /**
- * Floating pill bottom navigation with a raised green dialpad action in the
- * center — thumb-first, unmistakably a phone app.
+ * Floating pill bottom navigation, v1.2: Recents | Contacts dominate like
+ * the stock dialer, with a raised green dialpad in the center (pull-up
+ * sheet on Recents, dialer elsewhere) and a compact Home entry so the
+ * Cairn greeting/dashboard stay one tap away. Stats live on Home.
  */
 @Composable
 private fun FloatingPillNav(
@@ -402,8 +472,7 @@ private fun FloatingPillNav(
     onHome: () -> Unit,
     onContacts: () -> Unit,
     onDialer: () -> Unit,
-    onHistory: () -> Unit,
-    onDashboard: () -> Unit
+    onRecents: () -> Unit
 ) {
     Box(
         Modifier.fillMaxWidth().navigationBarsPadding()
@@ -421,8 +490,33 @@ private fun FloatingPillNav(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                NavPillItem(Icons.Filled.Home, "Home", currentRoute == Routes.HOME, onHome)
-                NavPillItem(Icons.Filled.People, "Contacts", currentRoute == Routes.CONTACTS, onContacts)
+                // Compact Home entry (icon only).
+                val homeInteraction = remember { MutableInteractionSource() }
+                val homeSelected = currentRoute == Routes.HOME
+                Surface(
+                    color = if (homeSelected) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.surfaceVariant,
+                    shape = CircleShape,
+                    modifier = Modifier.size(48.dp)
+                        .pressScale(homeInteraction)
+                        .clickable(
+                            interactionSource = homeInteraction,
+                            indication = null, onClick = onHome
+                        )
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Filled.Home, contentDescription = "Home",
+                            tint = if (homeSelected) MaterialTheme.colorScheme.onPrimary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                }
+                NavPillItem(
+                    Icons.Filled.History, "Recents",
+                    currentRoute == Routes.TIMELINE, onRecents
+                )
                 // Center dialpad — big green circle, slightly raised.
                 val interaction = remember { MutableInteractionSource() }
                 Surface(
@@ -440,8 +534,12 @@ private fun FloatingPillNav(
                         )
                     }
                 }
-                NavPillItem(Icons.Filled.History, "History", currentRoute == Routes.TIMELINE, onHistory)
-                NavPillItem(Icons.Filled.Call, "Stats", currentRoute == Routes.DASHBOARD, onDashboard)
+                NavPillItem(
+                    Icons.Filled.People, "Contacts",
+                    currentRoute == Routes.CONTACTS, onContacts
+                )
+                // Balance the Home icon so Recents/Contacts stay centered.
+                Spacer(Modifier.size(48.dp))
             }
         }
     }

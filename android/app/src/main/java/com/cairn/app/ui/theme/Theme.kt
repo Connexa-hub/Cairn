@@ -5,6 +5,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -125,14 +126,22 @@ val CairnShapes = Shapes(
 fun CairnTheme(
     darkTheme: Boolean = true,
     dynamicColor: Boolean = false,
+    accentColor: Color = CairnGreen,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
-    val colorScheme = when {
+    val base = when {
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         darkTheme -> DarkColors
         else -> LightColors
     }
+    val onAccent = if (accentColor.luminance() > 0.45f) Color.Black else Color.White
+    val colorScheme = base.copy(
+        primary = accentColor, onPrimary = onAccent,
+        primaryContainer = accentColor.copy(alpha = if (darkTheme) 0.22f else 0.28f),
+        onPrimaryContainer = if (darkTheme) Color.White else Color.Black,
+        tertiary = accentColor, onTertiary = onAccent
+    )
     MaterialTheme(colorScheme = colorScheme, typography = CairnTypography, shapes = CairnShapes, content = content)
 }

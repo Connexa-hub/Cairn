@@ -2,7 +2,6 @@ package com.cairn.app.ui.screens.contactdetail
 
 import android.content.Intent
 import android.net.Uri
-import android.provider.ContactsContract
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -78,6 +77,8 @@ import androidx.paging.compose.itemKey
 import com.cairn.app.data.local.entity.AddressEntity
 import com.cairn.app.domain.PhoneGrouping
 import com.cairn.app.telephony.CallActions
+import com.cairn.app.telephony.rememberCallLauncher
+import com.cairn.app.ui.components.WhatsAppRoundAction
 import com.cairn.app.ui.components.CairnAvatar
 import com.cairn.app.ui.components.CairnCard
 import com.cairn.app.ui.components.CallHistoryRow
@@ -117,6 +118,7 @@ fun ContactDetailScreen(
     contactId: Long,
     onOpenCall: (Long) -> Unit,
     onBack: () -> Unit,
+    onEditContact: (Long) -> Unit = {},
     viewModel: ContactDetailViewModel = hiltViewModel()
 ) {
     val contact by viewModel.contact.collectAsStateWithLifecycle(initialValue = null)
@@ -130,6 +132,7 @@ fun ContactDetailScreen(
     val status by viewModel.status.collectAsStateWithLifecycle()
     val calls = viewModel.calls.collectAsLazyPagingItems()
     val context = LocalContext.current
+    val launchCall = rememberCallLauncher()
 
     var noteDraft by remember(contactId) { mutableStateOf("") }
     var showAssignTags by remember { mutableStateOf(false) }
@@ -145,22 +148,6 @@ fun ContactDetailScreen(
             addresses.forEach { append("\n${formatAddress(it)}") }
         }
         CallActions.shareText(context, c.displayName, text)
-    }
-
-    fun editInSystemContacts() {
-        val lookupKey = contact?.androidLookupKey
-        if (lookupKey.isNullOrBlank()) {
-            shareContact()
-            return
-        }
-        val uri = Uri.withAppendedPath(
-            ContactsContract.Contacts.CONTENT_LOOKUP_URI, Uri.encode(lookupKey)
-        )
-        val intent = Intent(Intent.ACTION_EDIT).apply {
-            setDataAndType(uri, ContactsContract.Contacts.CONTENT_ITEM_TYPE)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        runCatching { context.startActivity(intent) }.onFailure { shareContact() }
     }
 
     Scaffold(
@@ -253,7 +240,7 @@ fun ContactDetailScreen(
                     RoundAction(
                         icon = Icons.Filled.Call,
                         label = "Call",
-                        onClick = { primaryNumber?.let { CallActions.placeCall(context, it) } },
+                        onClick = { primaryNumber?.let { launchCall(it, contactId) } },
                         containerColor = if (primaryNumber != null) {
                             MaterialTheme.colorScheme.primary
                         } else {
@@ -281,11 +268,12 @@ fun ContactDetailScreen(
                         contentColor = if (c.isFavorite) Color.Black
                         else MaterialTheme.colorScheme.onSurface
                     )
-                    val canEdit = !c.androidLookupKey.isNullOrBlank()
+                    WhatsAppRoundAction(number = primaryNumber, size = 54.dp)
                     RoundAction(
-                        icon = if (canEdit) Icons.Filled.Edit else Icons.Filled.Share,
-                        label = if (canEdit) "Edit" else "Share",
-                        onClick = { if (canEdit) editInSystemContacts() else shareContact() }
+                        icon = Icons.Filled.Edit,
+                        label = "Edit",
+                        onClick = { onEditContact(contactId) },
+                        size = 54.dp
                     )
                 }
             }
@@ -340,7 +328,7 @@ fun ContactDetailScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.fillMaxWidth()
                                     .combinedClickable(
-                                        onClick = { CallActions.placeCall(context, number.number) },
+                                        onClick = { launchCall(number.number, contactId) },
                                         onLongClick = { CallActions.sendMessage(context, number.number) }
                                     )
                                     .padding(vertical = 2.dp)
@@ -367,7 +355,7 @@ fun ContactDetailScreen(
                                 Surface(
                                     color = MaterialTheme.colorScheme.primary, shape = CircleShape,
                                     modifier = Modifier.size(46.dp).clickable {
-                                        CallActions.placeCall(context, number.number)
+                                        launchCall(number.number, contactId)
                                     }
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
@@ -606,7 +594,7 @@ fun ContactDetailScreen(
                         photoUri = c.photoUri,
                         onClick = { onOpenCall(call.id) },
                         onCallBack = call.rawNumber.takeIf { it.isNotBlank() }?.let { number ->
-                            { CallActions.placeCall(context, number) }
+                            { launchCall(number, contactId) }
                         },
                         modifier = Modifier.animateItem()
                     )

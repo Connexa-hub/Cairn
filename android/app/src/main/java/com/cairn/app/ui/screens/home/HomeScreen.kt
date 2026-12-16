@@ -82,6 +82,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cairn.app.data.local.dao.ContactSummary
 import com.cairn.app.domain.PhoneGrouping
 import com.cairn.app.telephony.CallActions
+import com.cairn.app.telephony.rememberCallLauncher
 import com.cairn.app.ui.components.CairnAvatar
 import com.cairn.app.ui.components.CallHistoryRow
 import com.cairn.app.ui.components.EmptyState
@@ -121,6 +122,7 @@ fun HomeScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val launchCall = rememberCallLauncher()
 
     // Default-dialer state: checked on entry, after the role request
     // returns, and on every resume (it can also flip in system settings).
@@ -226,7 +228,7 @@ fun HomeScreen(
                                         contact = contact,
                                         onOpen = { onOpenContact(contact.id) },
                                         onCall = contact.primaryNumber?.let { number ->
-                                            { CallActions.placeCall(context, number) }
+                                            { launchCall(number, contact.id) }
                                         }
                                     )
                                 }
@@ -303,7 +305,7 @@ fun HomeScreen(
                                 durationSeconds = call.durationSeconds,
                                 photoUri = call.photoUri,
                                 onClick = { onOpenCall(call.id) },
-                                onCallBack = { CallActions.placeCall(context, call.rawNumber) }
+                                onCallBack = { launchCall(call.rawNumber, call.contactId) }
                             )
                         }
                     }

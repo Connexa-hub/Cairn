@@ -47,6 +47,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cairn.app.data.local.dao.ContactSummary
 import com.cairn.app.telephony.CallActions
+import com.cairn.app.telephony.rememberCallLauncher
 import com.cairn.app.ui.components.CairnAvatar
 import com.cairn.app.ui.components.CairnCard
 import com.cairn.app.ui.components.CairnHeader
@@ -69,6 +70,7 @@ fun FavoritesScreen(
     val favorites by viewModel.favoriteSummaries
         .collectAsStateWithLifecycle<List<ContactSummary>?>(initialValue = null)
     val context = LocalContext.current
+    val launchCall = rememberCallLauncher()
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -120,7 +122,7 @@ fun FavoritesScreen(
                         FavoriteCard(
                             contact = contact,
                             onOpen = { onOpenContact(contact.id) },
-                            onCall = { number -> CallActions.placeCall(context, number) },
+                            onCall = { number -> launchCall(number, contact.id) },
                             onMessage = { number -> CallActions.sendMessage(context, number) },
                             onUnfavorite = { viewModel.toggleFavorite(contact) },
                             modifier = Modifier.animateItem()

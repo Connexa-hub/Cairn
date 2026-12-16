@@ -27,12 +27,17 @@ cairn/
 - **Run the backend** (optional, only needed for cross-device encrypted
   backup) → see [`backend/README.md`](backend/README.md).
 
-## What's in 1.1
+## What's in 1.2
 
-Version 1.1.0 turns Cairn from an archive you visit into the phone app you
-live in, with a full redesign: confident black/white color blocking, one
-vivid green, huge tight type, pill tabs and buttons, big avatars and
-chunky cards, and springy transitions throughout.
+Version 1.2.0 makes Cairn feel like the phone app it replaces: Recents |
+Contacts pill tabs with a pull-up dialpad, dual-SIM selection on every
+call, swipe + long-press actions in Recents, a Cairn-native contact
+editor that writes through to the system address book, separate Call
+Settings and Contacts Settings, dark/day/system themes with a
+customizable accent colour, and a flagship full-screen call screen
+(contact photo, or your own picture/video wallpaper, vignette, buttons
+in the bottom quarter). 1.1.0 added the dialer/default-phone-app/widget
+base described below.
 
 - **Real dialer** — a big, thumb-first keypad with T9 contact search
   (type `328` to find David), number matching, and one-tap call/message.
@@ -86,8 +91,10 @@ Full detail in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) §6–7.
 
 ## Project status
 
-**v1.1.0 (versionCode 2) — redesign + dialer release, pending final
-build verification, signing, and device testing.** v1.0.0 was verified
+**v1.2.0 (versionCode 3) — Recents/Contacts tabs, SIM selection, native
+editor, dual settings, themes/accent, flagship call screen; pending
+device testing of the new call flows.** v1.1.0 merged via PR #2 with
+green Android CI. v1.0.0 was verified
 end to end on 2026-12-16 (`assembleDebug`, `assembleRelease` with R8,
 `lintDebug` 0 errors, JVM unit tests, backend pytest + Docker build, all
 in CI) and confirmed working on a real device; 1.1 builds on that base:

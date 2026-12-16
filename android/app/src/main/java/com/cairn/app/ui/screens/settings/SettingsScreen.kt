@@ -1,9 +1,6 @@
 package com.cairn.app.ui.screens.settings
 
-import android.app.role.RoleManager
 import android.content.Intent
-import android.os.Build
-import android.telecom.TelecomManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -12,7 +9,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -31,8 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Call
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -56,7 +51,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -65,19 +60,18 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.cairn.app.telephony.CallActions
 import com.cairn.app.ui.components.CairnAvatar
+import com.cairn.app.ui.components.CairnCard
 import com.cairn.app.ui.components.CairnHeader
 import com.cairn.app.ui.components.PillButton
-import com.cairn.app.ui.components.SectionHeader
-import com.cairn.app.ui.theme.CairnColors
 
-private data class SettingsEntry(
-    val title: String,
-    val subtitle: String,
-    val icon: ImageVector,
-    val color: Color,
-    val onClick: () -> Unit
-)
-
+/**
+ * Settings hub. The two dialer-style screens (Call Settings from Recents,
+ * Contacts Settings from Contacts) sit at the top; everything else Cairn
+ * already had stays reachable below.
+ *
+ * [onOpenCallSettings] / [onOpenContactsSettings] default to no-op so the
+ * previous nav graph keeps compiling until it wires the new routes.
+ */
 @Composable
 fun SettingsScreen(
     onBack: () -> Unit,
@@ -87,22 +81,18 @@ fun SettingsScreen(
     onOpenDbHealth: () -> Unit,
     onOpenTags: () -> Unit,
     onOpenArchive: () -> Unit,
-    onOpenPermissions: () -> Unit
+    onOpenPermissions: () -> Unit,
+    onOpenCallSettings: () -> Unit = {},
+    onOpenContactsSettings: () -> Unit = {}
 ) {
     val context = LocalContext.current
 
-    var isDefaultDialer by remember {
-        mutableStateOf(CallActions.isDefaultDialer(context))
-    }
+    var isDefaultDialer by remember { mutableStateOf(CallActions.isDefaultDialer(context)) }
     var widgetHelpOpen by remember { mutableStateOf(false) }
 
-    // The role request happens in a system screen; refresh when it returns
-    // and whenever Settings comes back to the foreground.
     val roleLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
-    ) {
-        isDefaultDialer = CallActions.isDefaultDialer(context)
-    }
+    ) { isDefaultDialer = CallActions.isDefaultDialer(context) }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -115,31 +105,15 @@ fun SettingsScreen(
     }
 
     fun requestDefaultDialer() {
-        val intent: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val roleManager = context.getSystemService(RoleManager::class.java)
-            if (roleManager != null &&
-                roleManager.isRoleAvailable(RoleManager.ROLE_DIALER) &&
-                !roleManager.isRoleHeld(RoleManager.ROLE_DIALER)
-            ) {
-                roleManager.createRequestRoleIntent(RoleManager.ROLE_DIALER)
-            } else {
-                null
-            }
-        } else {
-            // Pre-Android 10 fallback: the old change-default-dialer dialog.
-            Intent(TelecomManager.ACTION_CHANGE_DEFAULT_DIALER)
-                .putExtra(
-                    TelecomManager.EXTRA_CHANGE_DEFAULT_DIALER_PACKAGE_NAME,
-                    context.packageName
-                )
-        }
+        val intent: Intent? = CallActions.requestDefaultDialerIntent(context)
         if (intent != null) {
             runCatching { roleLauncher.launch(intent) }
-                .onFailure {
-                    runCatching { context.startActivity(intent) }
-                }
+                .onFailure { runCatching { context.startActivity(intent) } }
         }
     }
+
+    val accent = MaterialTheme.colorScheme.primary
+    val onAccent = if (accent.luminance() > 0.45f) Color.Black else Color.White
 
     Column(
         Modifier
@@ -154,12 +128,8 @@ fun SettingsScreen(
         )
         Spacer(Modifier.height(22.dp))
 
-        // Profile-ish hero.
-        Surface(
-            color = CairnColors.green,
-            shape = RoundedCornerShape(32.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
+        // Profile-ish hero in the user's accent.
+        Surface(color = accent, shape = RoundedCornerShape(32.dp), modifier = Modifier.fillMaxWidth()) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.padding(20.dp)
@@ -171,36 +141,47 @@ fun SettingsScreen(
                         "Your archive",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.ExtraBold,
-                        color = Color.Black
+                        color = onAccent
                     )
                     Text(
                         "Local-first · encrypted · no account",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = Color.Black.copy(alpha = 0.65f)
+                        color = onAccent.copy(alpha = 0.65f)
                     )
                 }
-                Surface(color = Color.Black, shape = CircleShape) {
+                Surface(color = onAccent, shape = CircleShape) {
                     Text(
-                        "v1.1.0",
+                        "v1.2.0",
                         style = MaterialTheme.typography.labelMedium,
-                        color = CairnColors.green,
+                        color = accent,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                     )
                 }
             }
         }
 
-        Spacer(Modifier.height(28.dp))
-        SectionHeader("Phone app")
-        Spacer(Modifier.height(12.dp))
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            shape = RoundedCornerShape(28.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(Modifier.padding(20.dp)) {
+        SettingsSection("Phone") {
+            CairnCard {
+                SettingsNavRow(
+                    icon = Icons.Default.Call,
+                    title = "Call Settings",
+                    subtitle = "Recording, SIMs, sounds, blocked & wallpaper",
+                    onClick = onOpenCallSettings
+                )
+                SettingsDivider()
+                SettingsNavRow(
+                    icon = Icons.Default.Contacts,
+                    title = "Contacts Settings",
+                    subtitle = "Accounts, display, merge duplicates, vCard",
+                    onClick = onOpenContactsSettings
+                )
+            }
+        }
+
+        SettingsSection("Phone app") {
+            CairnCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconCircle(Icons.Default.Dialpad, CairnColors.green)
+                    SettingsIconCircle(Icons.Default.Dialpad)
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
@@ -219,10 +200,25 @@ fun SettingsScreen(
                         )
                     }
                     Spacer(Modifier.width(10.dp))
-                    StatusPill(
-                        text = if (isDefaultDialer) "Default" else "Not default",
-                        active = isDefaultDialer
-                    )
+                    Surface(
+                        color = if (isDefaultDialer) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHighest
+                        },
+                        shape = CircleShape
+                    ) {
+                        Text(
+                            if (isDefaultDialer) "Default" else "Not default",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (isDefaultDialer) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                        )
+                    }
                 }
                 if (!isDefaultDialer) {
                     Spacer(Modifier.height(16.dp))
@@ -240,16 +236,16 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(8.dp))
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { widgetHelpOpen = !widgetHelpOpen }
-                        .padding(top = 14.dp)
+                        .padding(top = 14.dp, bottom = 4.dp)
                 ) {
-                    IconCircle(Icons.Default.Widgets, CairnColors.blue)
+                    SettingsIconCircle(Icons.Default.Widgets)
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
@@ -264,8 +260,7 @@ fun SettingsScreen(
                         )
                     }
                     Icon(
-                        if (widgetHelpOpen) Icons.Default.ExpandLess
-                        else Icons.Default.ExpandMore,
+                        if (widgetHelpOpen) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                         contentDescription = if (widgetHelpOpen) {
                             "Hide widget steps"
                         } else {
@@ -287,157 +282,72 @@ fun SettingsScreen(
                             "stay one tap away.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 12.dp, start = 68.dp)
+                        modifier = Modifier.padding(top = 12.dp, start = 64.dp)
                     )
                 }
             }
         }
 
-        Spacer(Modifier.height(28.dp))
-        SectionHeader("Archive")
-        Spacer(Modifier.height(12.dp))
-        SettingsGroup(
-            listOf(
-                SettingsEntry(
-                    "Tags", "Browse contacts by tag",
-                    Icons.Default.Label, CairnColors.pink, onOpenTags
-                ),
-                SettingsEntry(
-                    "Archive", "Explore every archived call",
-                    Icons.Default.Archive, CairnColors.blue, onOpenArchive
-                ),
-                SettingsEntry(
-                    "Permissions", "Contacts, call log, calls & notifications",
-                    Icons.Default.Shield, CairnColors.amber, onOpenPermissions
+        SettingsSection("Preferences") {
+            CairnCard {
+                SettingsNavRow(
+                    icon = Icons.Default.Palette,
+                    title = "Appearance",
+                    subtitle = "Dark, day, system and accent colour",
+                    onClick = onOpenAppearance
                 )
-            )
-        )
+                SettingsDivider()
+                SettingsNavRow(
+                    icon = Icons.Default.Lock,
+                    title = "Security",
+                    subtitle = "App lock, auto-lock and screenshot protection",
+                    onClick = onOpenSecurity
+                )
+            }
+        }
 
-        Spacer(Modifier.height(28.dp))
-        SectionHeader("Preferences")
-        Spacer(Modifier.height(12.dp))
-        SettingsGroup(
-            listOf(
-                SettingsEntry(
-                    "Appearance", "Theme and dynamic color",
-                    Icons.Default.Palette, CairnColors.purple, onOpenAppearance
-                ),
-                SettingsEntry(
-                    "Security", "App lock and auto-lock",
-                    Icons.Default.Lock, CairnColors.green, onOpenSecurity
+        SettingsSection("Archive") {
+            CairnCard {
+                SettingsNavRow(
+                    icon = Icons.Default.Label,
+                    title = "Tags",
+                    subtitle = "Browse contacts by tag",
+                    onClick = onOpenTags
                 )
-            )
-        )
+                SettingsDivider()
+                SettingsNavRow(
+                    icon = Icons.Default.Archive,
+                    title = "Archive",
+                    subtitle = "Explore every archived call",
+                    onClick = onOpenArchive
+                )
+                SettingsDivider()
+                SettingsNavRow(
+                    icon = Icons.Default.Shield,
+                    title = "Permissions",
+                    subtitle = "Contacts, call log, calls & notifications",
+                    onClick = onOpenPermissions
+                )
+            }
+        }
 
-        Spacer(Modifier.height(28.dp))
-        SectionHeader("Your data")
-        Spacer(Modifier.height(12.dp))
-        SettingsGroup(
-            listOf(
-                SettingsEntry(
-                    "Backup", "Encrypted backup and restore",
-                    Icons.Default.Backup, CairnColors.purple, onOpenBackup
-                ),
-                SettingsEntry(
-                    "Database health", "Archive size and integrity",
-                    Icons.Default.Storage, CairnColors.blue, onOpenDbHealth
+        SettingsSection("Your data") {
+            CairnCard {
+                SettingsNavRow(
+                    icon = Icons.Default.Backup,
+                    title = "Backup",
+                    subtitle = "Encrypted backup and restore",
+                    onClick = onOpenBackup
                 )
-            )
-        )
+                SettingsDivider()
+                SettingsNavRow(
+                    icon = Icons.Default.Storage,
+                    title = "Database health",
+                    subtitle = "Archive size and integrity",
+                    onClick = onOpenDbHealth
+                )
+            }
+        }
         Spacer(Modifier.height(24.dp))
-    }
-}
-
-@Composable
-private fun SettingsGroup(entries: List<SettingsEntry>) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        shape = RoundedCornerShape(28.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(Modifier.padding(horizontal = 18.dp, vertical = 6.dp)) {
-            entries.forEachIndexed { index, entry ->
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(onClick = entry.onClick)
-                        .padding(vertical = 14.dp)
-                ) {
-                    IconCircle(entry.icon, entry.color)
-                    Spacer(Modifier.width(14.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            entry.title,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            entry.subtitle,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Icon(
-                        Icons.Default.ChevronRight,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                if (index != entries.lastIndex) {
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant,
-                        modifier = Modifier.padding(start = 68.dp)
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun IconCircle(icon: ImageVector, color: Color) {
-    Surface(color = color, shape = CircleShape) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.size(54.dp)
-        ) {
-            Icon(
-                icon,
-                contentDescription = null,
-                tint = Color.Black,
-                modifier = Modifier.size(27.dp)
-            )
-        }
-    }
-}
-
-@Composable
-private fun StatusPill(text: String, active: Boolean) {
-    Surface(
-        color = if (active) CairnColors.green
-        else MaterialTheme.colorScheme.surfaceContainerHighest,
-        shape = CircleShape
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-        ) {
-            if (active) {
-                Icon(
-                    Icons.Default.Check,
-                    contentDescription = null,
-                    tint = Color.Black,
-                    modifier = Modifier.size(14.dp)
-                )
-                Spacer(Modifier.width(4.dp))
-            }
-            Text(
-                text,
-                style = MaterialTheme.typography.labelMedium,
-                color = if (active) Color.Black
-                else MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
     }
 }

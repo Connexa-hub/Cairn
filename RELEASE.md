@@ -1,11 +1,13 @@
 # Releasing Cairn
 
-Current version: **1.1.0** (`versionCode 2`) — the redesign + dialer /
-default-phone-app / widget release. The v1.0.0 base compiles, lints, and
+Current version: **1.2.0** (`versionCode 3`) — Recents|Contacts tabs,
+dual-SIM selection, Cairn-native editor, Call/Contacts settings,
+dark/day themes + accent colour, flagship call screen with
+picture/video wallpaper. The v1.0.0 base compiles, lints, and
 passes tests locally and in CI (verified 2026-12-16: `assembleDebug`,
 `assembleRelease`, `lintDebug`, Android JVM unit tests, 9 backend tests,
 backend Docker build) and was confirmed working on a real device. Before
-tagging v1.1.0, re-run the same checks on the 1.1 tree (CI does this on
+tagging v1.2.0, re-run the same checks on the 1.2 tree (CI does this on
 every push/PR) and smoke-test the dialer, default-phone-app flow, and
 widget on a real device with real calls — telecom behavior varies by OEM.
 
@@ -68,8 +70,8 @@ testing but shouldn't be treated as a real production build.
 ## 4. Cut a release
 
 ```bash
-git tag v1.1.0
-git push origin v1.1.0
+git tag v1.2.0
+git push origin v1.2.0
 ```
 
 Pushing a `v*.*.*` tag triggers `.github/workflows/android-release.yml`,
@@ -88,7 +90,21 @@ and install. First launch walks through onboarding and permissions
 (contacts, call log, phone state, make calls, notifications on
 Android 13+) and imports existing call history.
 
-### Test-build checklist for 1.1.0
+### Test-build checklist for 1.2.0
+
+1. Tap a contact/recent to call on a dual-SIM device: SIM picker shows
+   carrier names; test Ask / Always SIM1 / Always SIM2 / per-contact.
+2. Recents: swipe right (call), swipe left (delete + undo), long-press
+   bottom sheet (SIM1/SIM2, WhatsApp, message, view, block, delete).
+3. Edit a contact in Cairn's editor; confirm the change appears in the
+   stock contacts app too. Create a new contact the same way.
+4. Appearance: switch Dark/Day/System and change the accent colour.
+5. Call Settings: pick a picture and a video call wallpaper; receive a
+   call and check the full-screen call UI + bottom-quarter buttons.
+6. Screen-record Cairn: it should no longer be black (screenshot
+   protection is off by default; toggle in Security settings).
+
+### Earlier checklist (1.1.0)
 
 On a real device (a debug or debug-signed APK is fine for this):
 

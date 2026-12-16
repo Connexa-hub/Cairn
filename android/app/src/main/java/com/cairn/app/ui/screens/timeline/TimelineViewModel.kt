@@ -9,7 +9,10 @@ import androidx.paging.map
 import com.cairn.app.data.local.dao.CallSummary
 import com.cairn.app.data.local.entity.CallLogEntity
 import com.cairn.app.data.local.entity.CallType
+import com.cairn.app.data.local.dao.CallLogDao
+import com.cairn.app.data.local.entity.TagEntity
 import com.cairn.app.data.repository.CallLogRepository
+import com.cairn.app.data.repository.ContactRepository
 import com.cairn.app.domain.PhoneGrouping
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
@@ -53,8 +56,45 @@ sealed interface HistoryItem {
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class TimelineViewModel @Inject constructor(
-    private val callLogRepository: CallLogRepository
+    private val callLogRepository: CallLogRepository,
+    private val callLogDao: CallLogDao,
+    private val contactRepository: ContactRepository
 ) : ViewModel() {
+
+    /** Groups for the long-press "Add to group" sheet. */
+    val groups: StateFlow<List<TagEntity>> = contactRepository.tags()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** Delete one archived call; [onDeleted] receives the row for undo. */
+    fun deleteCall(callId: Long, onDeleted: (CallLogEntity?) -> Unit) {
+        viewModelScope.launch {
+            val entity = callLogDao.getById(callId)
+            callLogDao.deleteById(callId)
+            onDeleted(entity)
+        }
+    }
+
+    fun restoreCall(entity: CallLogEntity) {
+        viewModelScope.launch { callLogDao.restore(entity) }
+    }
+
+    fun setFavorite(contactId: Long, favorite: Boolean) {
+        viewModelScope.launch { contactRepository.toggleFavorite(contactId, favorite) }
+    }
+
+    fun addToGroup(contactId: Long, groupName: String) {
+        val name = groupName.trim()
+        if (name.isEmpty()) return
+        viewModelScope.launch {
+            var tagId = contactRepository.createTag(name, "#00D632")
+            if (tagId == -1L) {
+                tagId = groups.value.firstOrNull {
+                    it.name.equals(name, ignoreCase = true)
+                }?.id ?: -1L
+            }
+            if (tagId != -1L) contactRepository.applyTag(contactId, tagId)
+        }
+    }
 
     private val _uiState = MutableStateFlow(TimelineUiState())
     val uiState: StateFlow<TimelineUiState> = _uiState.asStateFlow()

@@ -57,6 +57,7 @@ import com.cairn.app.data.local.entity.CallLogEntity
 import com.cairn.app.data.local.entity.CallType
 import com.cairn.app.domain.PhoneGrouping
 import com.cairn.app.telephony.CallActions
+import com.cairn.app.telephony.rememberCallLauncher
 import com.cairn.app.ui.components.CallHistoryRow
 import com.cairn.app.ui.components.ContactRow
 import com.cairn.app.ui.components.EmptyState
@@ -336,6 +337,7 @@ private fun SectionLabel(text: String) {
 @Composable
 private fun SuggestedContactRow(contact: ContactSummary, onOpenContact: (Long) -> Unit) {
     val context = LocalContext.current
+    val launchCall = rememberCallLauncher()
     ContactRow(
         name = contact.displayName,
         subtitle = contact.primaryNumber?.let { number ->
@@ -345,7 +347,7 @@ private fun SuggestedContactRow(contact: ContactSummary, onOpenContact: (Long) -
         isFavorite = contact.isFavorite,
         onClick = { onOpenContact(contact.id) },
         onCall = contact.primaryNumber?.let { number ->
-            { CallActions.placeCall(context, number) }
+            { launchCall(number, contact.id) }
         },
         onMessage = contact.primaryNumber?.let { number ->
             { CallActions.sendMessage(context, number) }
@@ -361,6 +363,7 @@ private fun GroupedCallRow(
     onOpenCall: (Long) -> Unit
 ) {
     val context = LocalContext.current
+    val launchCall = rememberCallLauncher()
     Column {
         if (showHeader) {
             Text(
@@ -377,7 +380,7 @@ private fun GroupedCallRow(
             timestampEpoch = call.timestampEpoch,
             durationSeconds = call.durationSeconds,
             onClick = { onOpenCall(call.id) },
-            onCallBack = { CallActions.placeCall(context, call.rawNumber) }
+            onCallBack = { launchCall(call.rawNumber, call.contactId) }
         )
     }
 }
