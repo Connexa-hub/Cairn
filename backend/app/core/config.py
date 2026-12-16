@@ -30,6 +30,14 @@ class Settings(BaseSettings):
         return value
     access_token_expire_minutes: int = 10080  # 7 days
 
+    # Sliding-window rate limit on /auth/login and /auth/register, keyed
+    # by client IP + email (see app/core/rate_limit.py). Set
+    # AUTH_RATE_LIMIT_ENABLED=false to disable (tests do this via
+    # monkeypatching/reset rather than env).
+    auth_rate_limit_enabled: bool = True
+    auth_rate_limit_attempts: int = 10
+    auth_rate_limit_window_seconds: int = 300  # 5 minutes
+
     database_url: str = "sqlite:///./cairn_backend.db"
     # Backup blobs are stored as bytea rows in this same database (see
     # app/models/models.py — Backup.data), not on disk — Render's free-tier

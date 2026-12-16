@@ -61,6 +61,10 @@ class TimelineViewModel @Inject constructor(
     private val contactRepository: ContactRepository
 ) : ViewModel() {
 
+    /** Contacts for the "Add to existing contact" picker. */
+    val contacts = contactRepository.allContacts()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
     /** Groups for the long-press "Add to group" sheet. */
     val groups: StateFlow<List<TagEntity>> = contactRepository.tags()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())

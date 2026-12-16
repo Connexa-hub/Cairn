@@ -30,6 +30,9 @@ class CallDetailViewModel @Inject constructor(
         if (contactId == null) flowOf(null) else contactRepository.contact(contactId)
     }
 
+    /** Contacts for the "Add to existing contact" picker. */
+    val contacts: Flow<List<ContactEntity>> = contactRepository.allContacts()
+
     fun saveNote(note: String) = viewModelScope.launch {
         callLogDao.setNote(callId, note.ifBlank { null })
     }

@@ -3,6 +3,7 @@ package com.cairn.app.data.repository
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
+import com.cairn.app.data.local.dao.CallLogDao
 import com.cairn.app.data.local.dao.ContactDao
 import com.cairn.app.data.local.dao.ContactSummary
 import com.cairn.app.data.local.dao.TagCount
@@ -14,7 +15,8 @@ import javax.inject.Singleton
 
 @Singleton
 class ContactRepository @Inject constructor(
-    private val dao: ContactDao
+    private val dao: ContactDao,
+    private val callLogDao: CallLogDao
 ) {
     fun pagedContacts(): Flow<PagingData<ContactEntity>> =
         Pager(PagingConfig(pageSize = 60, prefetchDistance = 30, enablePlaceholders = false)) {
@@ -126,6 +128,9 @@ class ContactRepository @Inject constructor(
         if (!note.isNullOrBlank()) {
             dao.addNote(NoteEntity(ownerType = "contact", ownerId = id, body = note.trim()))
         }
+        // Link past calls from this number to the saved contact so Recents
+        // and call details show the name straight away.
+        runCatching { callLogDao.relinkUnmatchedCalls() }
         return id
     }
 

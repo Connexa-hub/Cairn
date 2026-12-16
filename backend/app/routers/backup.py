@@ -13,6 +13,16 @@ from app.models.schemas import BackupMetaResponse
 
 router = APIRouter(prefix="/backup", tags=["backup"])
 
+# On-device backup format magics (BackupCrypto in the Android app). Only
+# the 6-byte prefix is ever inspected — enough to refuse arbitrary file
+# storage on this service and to record the format version. The rest of
+# the blob is opaque ciphertext and is never parsed or decrypted here.
+_MAGIC_TO_SCHEMA_VERSION = {b"CAIRN1": 1, b"CAIRN2": 2}
+_MAGIC_LEN = 6
+
+_MAX_FILENAME_LEN = 255
+_MAX_DEVICE_NAME_LEN = 128
+
 
 def _safe_filename(filename: str | None) -> str:
     """Reduce a client-supplied filename to a plain basename.
@@ -23,7 +33,12 @@ def _safe_filename(filename: str | None) -> str:
     """
     name = re.split(r"[/\\]", filename or "")[-1]
     name = re.sub(r'[\x00-\x1f\x7f"]', "", name).strip()
-    return name or "backup.enc"
+    return (name or "backup.enc")[:_MAX_FILENAME_LEN]
+
+
+def _clean_device_name(device_name: str | None) -> str:
+    name = re.sub(r"[\x00-\x1f\x7f]", "", device_name or "").strip()
+    return (name or "Unknown device")[:_MAX_DEVICE_NAME_LEN]
 
 
 @router.post("/upload", response_model=BackupMetaResponse)
@@ -48,6 +63,7 @@ async def upload_backup(
 
     chunks = []
     size = 0
+    schema_version = None
     while chunk := await file.read(1024 * 1024):
         size += len(chunk)
         if size > max_bytes:
@@ -56,10 +72,26 @@ async def upload_backup(
                 detail=f"Backup exceeds {settings.max_upload_mb}MB limit",
             )
         chunks.append(chunk)
+        if schema_version is None and size >= _MAGIC_LEN:
+            # Check the format magic as soon as enough bytes have arrived
+            # so a non-Cairn upload is refused without reading it all.
+            magic = b"".join(chunks)[:_MAGIC_LEN]
+            schema_version = _MAGIC_TO_SCHEMA_VERSION.get(magic)
+            if schema_version is None:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Not a Cairn backup file",
+                )
     if size == 0:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Backup file is empty",
+        )
+    if schema_version is None:
+        # Shorter than the magic itself — cannot be a Cairn backup.
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Not a Cairn backup file",
         )
     data = b"".join(chunks)
 
@@ -68,9 +100,9 @@ async def upload_backup(
         user_id=current_user.id,
         filename=_safe_filename(file.filename),
         data=data,
-        device_name=device_name,
+        device_name=_clean_device_name(device_name),
         size_bytes=size,
-        schema_version=1,
+        schema_version=schema_version,
     )
     db.add(backup)
     db.commit()

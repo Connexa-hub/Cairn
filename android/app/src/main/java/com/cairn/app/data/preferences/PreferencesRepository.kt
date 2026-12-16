@@ -14,6 +14,15 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -58,15 +67,9 @@ data class CairnPreferences(
     val startRoute: String = "recents",
     /** Recent search queries, most recent first, capped at 12. */
     val searchHistory: List<String> = emptyList(),
-    val backendBaseUrl: String = DEFAULT_BACKEND_URL,
-    val authToken: String? = null,
     val authEmail: String? = null,
     val lastArchivedCallTimestamp: Long = 0L
-) {
-    companion object {
-        const val DEFAULT_BACKEND_URL = "https://cairn-backup-backend.onrender.com/"
-    }
-}
+)
 
 @Singleton
 class PreferencesRepository @Inject constructor(
@@ -106,8 +109,6 @@ class PreferencesRepository @Inject constructor(
             customAvatarPath = p[CUSTOM_AVATAR_PATH],
             startRoute = p[START_ROUTE] ?: "recents",
             searchHistory = decodeSearchHistory(p[SEARCH_HISTORY]),
-            backendBaseUrl = p[BACKEND_URL] ?: CairnPreferences.DEFAULT_BACKEND_URL,
-            authToken = p[AUTH_TOKEN],
             authEmail = p[AUTH_EMAIL],
             lastArchivedCallTimestamp = p[LAST_ARCHIVED] ?: 0L
         )
@@ -120,7 +121,6 @@ class PreferencesRepository @Inject constructor(
     suspend fun setAutoLockMinutes(minutes: Int) = edit { it[AUTO_LOCK_MINUTES] = minutes }
     suspend fun setDarkTheme(dark: Boolean) = edit { it[DARK_THEME] = dark }
     suspend fun setDynamicColor(dynamic: Boolean) = edit { it[DYNAMIC_COLOR] = dynamic }
-    suspend fun setBackendBaseUrl(url: String) = edit { it[BACKEND_URL] = url }
     suspend fun setThemeMode(mode: String) = edit { it[THEME_MODE] = mode; it[DARK_THEME] = mode != "light" }
     suspend fun setAccentColor(argb: Long) = edit { it[ACCENT_COLOR] = argb }
     suspend fun setScreenshotProtection(on: Boolean) = edit { it[SCREENSHOT_PROTECTION] = on }
@@ -177,9 +177,74 @@ class PreferencesRepository @Inject constructor(
     suspend fun clearSearchHistory() = edit { it.remove(SEARCH_HISTORY) }
     suspend fun setLastArchivedCallTimestamp(epoch: Long) = edit { it[LAST_ARCHIVED] = epoch }
 
-    suspend fun setAuth(token: String?, email: String?) = edit {
-        if (token == null) it.remove(AUTH_TOKEN) else it[AUTH_TOKEN] = token
+    suspend fun setAuthEmail(email: String?) = edit {
         if (email == null) it.remove(AUTH_EMAIL) else it[AUTH_EMAIL] = email
+        // Clean up any token an older build left in plain preferences;
+        // tokens now live Keystore-wrapped in AuthTokenStore.
+        it.remove(AUTH_TOKEN)
+        it.remove(BACKEND_URL)
+    }
+
+    /**
+     * Settings snapshot for encrypted backups. Deliberately excludes the
+     * account email/token and device-local bookkeeping — a backup restores
+     * how Cairn looks and behaves, not who is signed in.
+     */
+    fun snapshotJson(prefs: CairnPreferences): String = buildJsonObject {
+        put("profileName", prefs.profileName)
+        put("themeMode", prefs.themeMode)
+        put("accentColorArgb", prefs.accentColorArgb)
+        put("avatarStyle", prefs.avatarStyle)
+        put("startRoute", prefs.startRoute)
+        put("simSelectionMode", prefs.simSelectionMode)
+        put("whatsappEnhancement", prefs.whatsappEnhancement)
+        put("noiseSuppression", prefs.noiseSuppression)
+        put("autoRecordCalls", prefs.autoRecordCalls)
+        put("vibrateOnCall", prefs.vibrateOnCall)
+        put("callerIdDisplay", prefs.callerIdDisplay)
+        put("sortByLastName", prefs.sortByLastName)
+        put("nameFormatLastFirst", prefs.nameFormatLastFirst)
+        put("hideDuplicates", prefs.hideDuplicates)
+        put("contactsToDisplay", prefs.contactsToDisplay)
+        put("blockedNumbers", prefs.blockedNumbers.joinToString("\n"))
+        put("lockEnabled", prefs.lockEnabled)
+        put("autoLockMinutes", prefs.autoLockMinutes)
+    }.toString()
+
+    /** Apply a [snapshotJson] from a restored backup. Unknown keys ignored. */
+    suspend fun applySnapshotJson(raw: String) {
+        val obj = runCatching { Json.parseToJsonElement(raw) as? JsonObject }.getOrNull()
+            ?: return
+        fun str(key: String) = (obj[key] as? JsonPrimitive)?.contentOrNull
+        fun bool(key: String) = (obj[key] as? JsonPrimitive)?.booleanOrNull
+        edit { prefs ->
+            str("profileName")?.let { prefs[PROFILE_NAME] = it }
+            str("themeMode")?.takeIf { it in setOf("dark", "light", "system") }?.let {
+                prefs[THEME_MODE] = it; prefs[DARK_THEME] = it != "light"
+            }
+            (obj["accentColorArgb"] as? JsonPrimitive)?.longOrNull?.let {
+                prefs[ACCENT_COLOR] = it
+            }
+            str("avatarStyle")?.let { prefs[AVATAR_STYLE] = it }
+            str("startRoute")?.let { prefs[START_ROUTE] = it }
+            str("simSelectionMode")?.let { prefs[SIM_SELECTION_MODE] = it }
+            bool("whatsappEnhancement")?.let { prefs[WHATSAPP_ENHANCEMENT] = it }
+            bool("noiseSuppression")?.let { prefs[NOISE_SUPPRESSION] = it }
+            bool("autoRecordCalls")?.let { prefs[AUTO_RECORD] = it }
+            bool("vibrateOnCall")?.let { prefs[VIBRATE_ON_CALL] = it }
+            str("callerIdDisplay")?.let { prefs[CALLER_ID_DISPLAY] = it }
+            bool("sortByLastName")?.let { prefs[SORT_LAST_NAME] = it }
+            bool("nameFormatLastFirst")?.let { prefs[NAME_LAST_FIRST] = it }
+            bool("hideDuplicates")?.let { prefs[HIDE_DUPLICATES] = it }
+            str("contactsToDisplay")?.let { prefs[CONTACTS_DISPLAY] = it }
+            str("blockedNumbers")?.let {
+                prefs[BLOCKED_NUMBERS] = it.split("\n").filter { n -> n.isNotBlank() }.toSet()
+            }
+            bool("lockEnabled")?.let { prefs[LOCK_ENABLED] = it }
+            (obj["autoLockMinutes"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()?.let {
+                prefs[AUTO_LOCK_MINUTES] = it
+            }
+        }
     }
 
     private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
