@@ -4,6 +4,8 @@
 
     <!-- Read-only import of existing contacts/call log; no write-back needed for archive -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <uses-permission android:name="android.permission.WRITE_CONTACTS" />
+    <uses-permission android:name="android.permission.READ_PHONE_NUMBERS" />
     <uses-permission android:name="android.permission.READ_CALL_LOG" />
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <!-- Default phone app (dialer role): place/answer calls, show the
@@ -32,6 +34,11 @@
     <uses-feature
         android:name="android.hardware.telephony"
         android:required="false" />
+
+    <queries>
+        <package android:name="com.whatsapp" />
+        <package android:name="com.whatsapp.w4b" />
+    </queries>
 
     <application
         android:name=".CairnApplication"
@@ -159,4 +166,5 @@
         </provider>
 
     </application>
+    <uses-feature android:name="android.hardware.camera.flash" android:required="false" />
 </manifest>

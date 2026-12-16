@@ -9,6 +9,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.graphics.Color
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import com.cairn.app.data.preferences.CairnPreferences
@@ -39,13 +42,23 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        // Keep archive content out of the recents thumbnail and screenshots.
-        window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         initialRoute = routeFromIntent(intent)
         observeFavoritesForWidget()
         setContent {
             val prefs by preferences.preferences.collectAsState(initial = CairnPreferences())
-            CairnTheme(darkTheme = prefs.darkTheme, dynamicColor = prefs.dynamicColor) {
+            LaunchedEffect(prefs.screenshotProtection) {
+                if (prefs.screenshotProtection) {
+                    window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
+            }
+            val dark = when (prefs.themeMode) {
+                "light" -> false
+                "system" -> isSystemInDarkTheme()
+                else -> true
+            }
+            CairnTheme(darkTheme = dark, dynamicColor = prefs.dynamicColor, accentColor = Color(prefs.accentColorArgb)) {
                 CairnNavHost(initialRoute = initialRoute)
             }
         }

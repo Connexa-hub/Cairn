@@ -17,8 +17,13 @@ import android.widget.RemoteViews
 import androidx.core.content.ContextCompat
 import com.cairn.app.MainActivity
 import com.cairn.app.R
+import com.cairn.app.data.preferences.CairnPreferences
+import com.cairn.app.data.preferences.PreferencesRepository
 import com.cairn.app.domain.PhoneGrouping
+import com.cairn.app.telephony.SimSelection
 import com.cairn.app.ui.navigation.Routes
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 
 /**
@@ -55,7 +60,6 @@ class CairnWidgetProvider : AppWidgetProvider() {
             0xFF8B5CF6.toInt(), 0xFFFF5C8A.toInt(), 0xFF00B8A9.toInt(),
             0xFFFF6B35.toInt(), 0xFF4C6FFF.toInt()
         )
-        private const val CAIRN_GREEN = 0xFF00D632.toInt()
         private const val SHORTCUT_DARK = 0xFF262626.toInt()
 
         private data class Shortcut(val label: String, val glyph: String, val route: String)
@@ -70,6 +74,27 @@ class CairnWidgetProvider : AppWidgetProvider() {
         fun buildRemoteViews(context: Context): RemoteViews {
             val views = RemoteViews(context.packageName, R.layout.widget_cairn)
             val favorites = WidgetUpdater.cachedFavorites(context)
+            // Accent + SIM mode from DataStore. The provider runs on the
+            // app's main thread for a broadcast, so the read is tightly
+            // time-boxed and any failure falls back to defaults — a widget
+            // update must never ANR or crash the launcher binding.
+            val prefs = runCatching {
+                runBlocking {
+                    withTimeoutOrNull(600) {
+                        PreferencesRepository(context.applicationContext).current()
+                    }
+                }
+            }.getOrNull() ?: CairnPreferences()
+            val accent = prefs.accentColorArgb.toInt()
+            val onAccent = if (luminance(accent) > 0.45f) Color.BLACK else Color.WHITE
+            // Pin widget calls to the chosen SIM when the mode names one;
+            // "ask" leaves the system default (a widget cannot show the
+            // in-app SIM picker).
+            val simHandle = when (prefs.simSelectionMode) {
+                "sim1" -> SimSelection.handleForSlot(context, 0)
+                "sim2" -> SimSelection.handleForSlot(context, 1)
+                else -> null
+            }
             val canCallDirectly = ContextCompat.checkSelfPermission(
                 context, Manifest.permission.CALL_PHONE
             ) == PackageManager.PERMISSION_GRANTED
@@ -88,6 +113,11 @@ class CairnWidgetProvider : AppWidgetProvider() {
                     val action = if (canCallDirectly) Intent.ACTION_CALL else Intent.ACTION_DIAL
                     val callIntent = Intent(action, Uri.fromParts("tel", favorite.number, null))
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    if (simHandle != null) {
+                        callIntent.putExtra(
+                            "android.telecom.extra.PHONE_ACCOUNT_HANDLE", simHandle
+                        )
+                    }
                     views.setOnClickPendingIntent(
                         SLOT_CONTAINERS[slot],
                         PendingIntent.getActivity(
@@ -103,8 +133,9 @@ class CairnWidgetProvider : AppWidgetProvider() {
                         SLOT_AVATARS[slot],
                         avatarBitmap(
                             shortcut.glyph,
-                            if (isDial) CAIRN_GREEN else SHORTCUT_DARK,
-                            if (isDial) Color.BLACK else Color.WHITE
+                            // Dial shortcut carries the user's accent.
+                            if (isDial) accent else SHORTCUT_DARK,
+                            if (isDial) onAccent else Color.WHITE
                         )
                     )
                     views.setContentDescription(SLOT_CONTAINERS[slot], "Open ${shortcut.label}")
@@ -119,6 +150,10 @@ class CairnWidgetProvider : AppWidgetProvider() {
                 R.id.widget_btn_dial,
                 routePendingIntent(context, 300, Routes.dialer())
             )
+            // Accent where RemoteViews allows it without replacing the
+            // pill drawables (layout/drawables are not ours to restyle):
+            // the Search pill label takes the accent colour.
+            runCatching { views.setTextColor(R.id.widget_btn_search, accent) }
             views.setOnClickPendingIntent(
                 R.id.widget_btn_search,
                 routePendingIntent(context, 301, Routes.SEARCH)
@@ -138,6 +173,18 @@ class CairnWidgetProvider : AppWidgetProvider() {
                 context, requestCode, intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
+        }
+
+        /** Relative luminance of an ARGB colour, for on-accent contrast. */
+        private fun luminance(argb: Int): Float {
+            fun channel(value: Int): Float {
+                val c = value / 255f
+                return if (c <= 0.03928f) c / 12.92f
+                else Math.pow(((c + 0.055f) / 1.055f).toDouble(), 2.4).toFloat()
+            }
+            return 0.2126f * channel(Color.red(argb)) +
+                0.7152f * channel(Color.green(argb)) +
+                0.0722f * channel(Color.blue(argb))
         }
 
         private fun firstName(name: String): String =

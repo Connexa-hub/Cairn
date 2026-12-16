@@ -24,6 +24,13 @@ interface CallLogDao {
     @Query("UPDATE call_logs SET note = :note WHERE id = :id")
     suspend fun setNote(id: Long, note: String?)
 
+    @Query("DELETE FROM call_logs WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    /** Undo path for Recents swipe-delete: restores the exact archived row. */
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun restore(call: CallLogEntity)
+
     @Query("SELECT * FROM call_logs WHERE id = :id")
     suspend fun getById(id: Long): CallLogEntity?
 
@@ -148,6 +155,8 @@ interface CallLogDao {
                cl.durationSeconds AS durationSeconds,
                cl.contactNameSnapshot AS contactNameSnapshot,
                c.displayName AS contactDisplayName, c.photoUri AS photoUri,
+               cl.simSlot AS simSlot, cl.simLabel AS simLabel,
+               (SELECT p.label FROM phone_numbers p WHERE p.contactId = cl.contactId ORDER BY p.id ASC LIMIT 1) AS contactLabel,
                COALESCE(c.isFavorite, 0) AS isFavorite
         FROM call_logs cl LEFT JOIN contacts c ON c.id = cl.contactId
         ORDER BY cl.timestampEpoch DESC, cl.id DESC
@@ -160,6 +169,8 @@ interface CallLogDao {
                cl.durationSeconds AS durationSeconds,
                cl.contactNameSnapshot AS contactNameSnapshot,
                c.displayName AS contactDisplayName, c.photoUri AS photoUri,
+               cl.simSlot AS simSlot, cl.simLabel AS simLabel,
+               (SELECT p.label FROM phone_numbers p WHERE p.contactId = cl.contactId ORDER BY p.id ASC LIMIT 1) AS contactLabel,
                COALESCE(c.isFavorite, 0) AS isFavorite
         FROM call_logs cl LEFT JOIN contacts c ON c.id = cl.contactId
         WHERE cl.callType = :type
@@ -173,6 +184,8 @@ interface CallLogDao {
                cl.durationSeconds AS durationSeconds,
                cl.contactNameSnapshot AS contactNameSnapshot,
                c.displayName AS contactDisplayName, c.photoUri AS photoUri,
+               cl.simSlot AS simSlot, cl.simLabel AS simLabel,
+               (SELECT p.label FROM phone_numbers p WHERE p.contactId = cl.contactId ORDER BY p.id ASC LIMIT 1) AS contactLabel,
                COALESCE(c.isFavorite, 0) AS isFavorite
         FROM call_logs cl LEFT JOIN contacts c ON c.id = cl.contactId
         ORDER BY cl.timestampEpoch DESC, cl.id DESC LIMIT :limit
@@ -185,6 +198,8 @@ interface CallLogDao {
                cl.durationSeconds AS durationSeconds,
                cl.contactNameSnapshot AS contactNameSnapshot,
                c.displayName AS contactDisplayName, c.photoUri AS photoUri,
+               cl.simSlot AS simSlot, cl.simLabel AS simLabel,
+               (SELECT p.label FROM phone_numbers p WHERE p.contactId = cl.contactId ORDER BY p.id ASC LIMIT 1) AS contactLabel,
                COALESCE(c.isFavorite, 0) AS isFavorite
         FROM call_logs cl LEFT JOIN contacts c ON c.id = cl.contactId
         WHERE cl.callType IN ('MISSED', 'REJECTED')
@@ -206,7 +221,10 @@ data class CallSummary(
     val contactNameSnapshot: String?,
     val contactDisplayName: String?,
     val photoUri: String?,
-    val isFavorite: Boolean
+    val isFavorite: Boolean,
+    val simSlot: Int? = null,
+    val simLabel: String? = null,
+    val contactLabel: String? = null
 ) {
     val displayName: String
         get() = contactDisplayName?.takeIf { it.isNotBlank() }

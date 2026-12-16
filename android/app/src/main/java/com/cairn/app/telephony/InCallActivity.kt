@@ -7,8 +7,10 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.Color
 import com.cairn.app.data.preferences.CairnPreferences
 import com.cairn.app.data.preferences.PreferencesRepository
 import com.cairn.app.data.repository.ContactRepository
@@ -37,9 +39,19 @@ class InCallActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val prefs by preferences.preferences.collectAsState(initial = CairnPreferences())
-            CairnTheme(darkTheme = prefs.darkTheme, dynamicColor = prefs.dynamicColor) {
+            val darkTheme = when (prefs.themeMode) {
+                "light" -> false
+                "system" -> isSystemInDarkTheme()
+                else -> true // "dark" (darkTheme flag kept in sync by prefs)
+            }
+            CairnTheme(
+                darkTheme = darkTheme,
+                dynamicColor = prefs.dynamicColor,
+                accentColor = Color(prefs.accentColorArgb)
+            ) {
                 InCallScreen(
                     contactRepository = contactRepository,
+                    prefs = prefs,
                     onFinished = { finish() },
                     onAddCall = { openDialer() }
                 )

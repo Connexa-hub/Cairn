@@ -18,6 +18,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.ScreenshotMonitor
 import androidx.compose.material.icons.filled.Pin
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.Icon
@@ -44,6 +45,7 @@ import com.cairn.app.ui.components.CairnCard
 import com.cairn.app.ui.components.CairnHeader
 import com.cairn.app.ui.components.PillTabs
 import com.cairn.app.ui.components.SectionHeader
+import com.cairn.app.ui.screens.settings.SettingsToggleRow
 import com.cairn.app.ui.theme.CairnColors
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.Flow
@@ -62,6 +64,10 @@ class SecurityViewModel @Inject constructor(
 
     fun setAutoLockMinutes(minutes: Int) {
         viewModelScope.launch { preferencesRepository.setAutoLockMinutes(minutes) }
+    }
+
+    fun setScreenshotProtection(on: Boolean) {
+        viewModelScope.launch { preferencesRepository.setScreenshotProtection(on) }
     }
 }
 
@@ -101,7 +107,7 @@ fun SecurityScreen(
         ) {
             Column(Modifier.padding(22.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Surface(color = CairnColors.green, shape = CircleShape) {
+                    Surface(color = MaterialTheme.colorScheme.primary, shape = CircleShape) {
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier.size(62.dp)
@@ -183,6 +189,28 @@ fun SecurityScreen(
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        Spacer(Modifier.height(28.dp))
+        SectionHeader("Privacy")
+        Spacer(Modifier.height(12.dp))
+        CairnCard {
+            SettingsToggleRow(
+                icon = Icons.Default.ScreenshotMonitor,
+                title = "Screenshot & recording protection",
+                subtitle = if (preferences.screenshotProtection) {
+                    "On — screenshots and recordings are blocked"
+                } else {
+                    "Off — screenshots and recordings work normally"
+                },
+                checked = preferences.screenshotProtection,
+                onCheckedChange = viewModel::setScreenshotProtection,
+                explanation = "When on, Android blanks Cairn in screenshots, " +
+                    "screen recordings and the recent-apps preview, so your " +
+                    "archive can't be captured by another app. It's off by " +
+                    "default so you can record and share your own screen. " +
+                    "It can't stop a photo taken of the screen with another device."
             )
         }
 

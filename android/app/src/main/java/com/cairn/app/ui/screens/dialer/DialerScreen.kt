@@ -73,6 +73,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cairn.app.telephony.CallActions
+import com.cairn.app.telephony.rememberCallLauncher
+import com.cairn.app.ui.components.CairnKeypad
+import com.cairn.app.ui.components.SimCallPillRow
 import com.cairn.app.ui.components.CairnAvatar
 import com.cairn.app.ui.components.PillButton
 import com.cairn.app.ui.components.pressScale
@@ -88,6 +91,7 @@ fun DialerScreen(
     initialNumber: String,
     onOpenContact: (Long) -> Unit,
     onBack: () -> Unit,
+    onAddContact: (String) -> Unit = {},
     viewModel: DialerViewModel = hiltViewModel()
 ) {
     val context = LocalContext.current
@@ -95,6 +99,7 @@ fun DialerScreen(
     val haptics = LocalHapticFeedback.current
     val entries by viewModel.entries.collectAsStateWithLifecycle()
     val favorites by viewModel.favorites.collectAsStateWithLifecycle()
+    val launchCall = rememberCallLauncher()
 
     var number by rememberSaveable { mutableStateOf(initialNumber) }
     LaunchedEffect(initialNumber) {
@@ -123,21 +128,21 @@ fun DialerScreen(
 
     // Calling: request CALL_PHONE once at the moment of need; if refused,
     // CallActions still opens the system dialer pre-filled.
-    var pendingCall by remember { mutableStateOf<String?>(null) }
+    var pendingCall by remember { mutableStateOf<Pair<String, Long?>?>(null) }
     val callPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) {
-        pendingCall?.let { CallActions.placeCall(context, it) }
+        pendingCall?.let { (number, contactId) -> launchCall(number, contactId) }
         pendingCall = null
     }
-    fun placeCall(target: String) {
+    fun placeCall(target: String, contactId: Long? = null) {
         val clean = target.trim()
         if (clean.isEmpty()) return
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
         if (CallActions.hasCallPermission(context)) {
-            CallActions.placeCall(context, clean)
+            launchCall(clean, contactId)
         } else {
-            pendingCall = clean
+            pendingCall = clean to contactId
             callPermissionLauncher.launch(Manifest.permission.CALL_PHONE)
         }
     }
@@ -197,7 +202,7 @@ fun DialerScreen(
                 modifier = Modifier.weight(1f)
             )
             if (number.isNotBlank()) {
-                IconButton(onClick = { CallActions.addContact(context, number) }) {
+                IconButton(onClick = { onAddContact(number) }) {
                     Icon(
                         Icons.Filled.PersonAdd,
                         contentDescription = "Add $number as a contact",
@@ -256,7 +261,7 @@ fun DialerScreen(
                             DialerMatchRow(
                                 entry = entry,
                                 onFill = { number = entry.number },
-                                onCall = { placeCall(entry.number) },
+                                onCall = { placeCall(entry.number, entry.contactId) },
                                 onOpenContact = { onOpenContact(entry.contactId) }
                             )
                         }
@@ -277,7 +282,7 @@ fun DialerScreen(
                         PillButton(
                             text = "Add as contact",
                             icon = Icons.Filled.PersonAdd,
-                            onClick = { CallActions.addContact(context, number) }
+                            onClick = { onAddContact(number) }
                         )
                     }
                 }
@@ -298,7 +303,7 @@ fun DialerScreen(
                             DialerMatchRow(
                                 entry = entry,
                                 onFill = { number = entry.number },
-                                onCall = { placeCall(entry.number) },
+                                onCall = { placeCall(entry.number, entry.contactId) },
                                 onOpenContact = { onOpenContact(entry.contactId) }
                             )
                         }
@@ -402,7 +407,7 @@ fun DialerScreen(
 
         Spacer(Modifier.height(8.dp))
 
-        Keypad(
+        CairnKeypad(
             keySize = if (LocalConfiguration.current.screenHeightDp < 720) 64.dp else 76.dp,
             onKey = { key ->
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -416,7 +421,7 @@ fun DialerScreen(
 
         Spacer(Modifier.height(16.dp))
 
-        // Message · big green call pill · backspace (long-press clears).
+        // Message · SIM call pill + WhatsApp · backspace (long-press clears).
         Row(
             modifier = Modifier.fillMaxWidth().padding(bottom = 18.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -441,40 +446,15 @@ fun DialerScreen(
                 }
             }
 
-            val callInteraction = remember { MutableInteractionSource() }
-            Surface(
-                color = if (number.isBlank()) CairnColors.green.copy(alpha = 0.35f)
-                else CairnColors.green,
-                shape = CircleShape,
-                modifier = Modifier
-                    .width(176.dp)
-                    .height(64.dp)
-                    .pressScale(callInteraction)
-                    .clickable(
-                        interactionSource = callInteraction,
-                        indication = null,
-                        enabled = number.isNotBlank()
-                    ) { placeCall(number) }
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    Icon(
-                        Icons.Filled.Call,
-                        contentDescription = "Call",
-                        tint = Color.Black,
-                        modifier = Modifier.size(26.dp)
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        "Call",
-                        color = Color.Black,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                }
+            // Green SIM 1 / SIM 2 pill (single Call pill on one SIM) + WhatsApp.
+            Box(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                SimCallPillRow(
+                    number = number,
+                    onCall = { simSlot ->
+                        if (simSlot == null) placeCall(number)
+                        else CallActions.placeCall(context, number, simSlot)
+                    }
+                )
             }
 
             Box(Modifier.size(64.dp), contentAlignment = Alignment.Center) {
@@ -570,63 +550,6 @@ private fun DialerMatchRow(
                     tint = Color.Black,
                     modifier = Modifier.size(21.dp)
                 )
-            }
-        }
-    }
-}
-
-@Composable
-private fun Keypad(keySize: androidx.compose.ui.unit.Dp, onKey: (String) -> Unit, onZeroLongPress: () -> Unit) {
-    val rows = listOf(
-        listOf("1" to "", "2" to "ABC", "3" to "DEF"),
-        listOf("4" to "GHI", "5" to "JKL", "6" to "MNO"),
-        listOf("7" to "PQRS", "8" to "TUV", "9" to "WXYZ"),
-        listOf("*" to "", "0" to "+", "#" to "")
-    )
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        rows.forEach { row ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly
-            ) {
-                row.forEach { (digit, letters) ->
-                    val interaction = remember { MutableInteractionSource() }
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .size(keySize)
-                            .pressScale(interaction)
-                            .combinedClickable(
-                                interactionSource = interaction,
-                                indication = null,
-                                onClick = { onKey(digit) },
-                                onLongClick = if (digit == "0") onZeroLongPress else null
-                            )
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            Text(
-                                digit,
-                                fontSize = 32.sp,
-                                fontWeight = FontWeight.Bold,
-                                lineHeight = 34.sp
-                            )
-                            if (letters.isNotEmpty()) {
-                                Text(
-                                    letters,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 2.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                }
             }
         }
     }

@@ -52,6 +52,15 @@ interface ContactDao {
     @Query("DELETE FROM addresses WHERE contactId = :contactId")
     suspend fun deleteAddressesForContact(contactId: Long)
 
+    @Query("DELETE FROM notes WHERE ownerType = 'contact' AND ownerId = :contactId")
+    suspend fun deleteNotesForContact(contactId: Long)
+
+    @Query("DELETE FROM contact_tags WHERE contactId = :contactId")
+    suspend fun deleteTagsForContact(contactId: Long)
+
+    @Query("UPDATE contacts SET androidLookupKey = :lookupKey, updatedAt = :now WHERE id = :id")
+    suspend fun setLookupKey(id: Long, lookupKey: String?, now: Long)
+
     @Query("SELECT * FROM contacts WHERE id = :id")
     fun observeById(id: Long): Flow<ContactEntity?>
 
@@ -134,7 +143,7 @@ interface ContactDao {
     // ---- 1.1 summaries: real contact-list rows in one query ----
 
     @Query("""
-        SELECT c.id AS id, c.displayName AS displayName, c.photoUri AS photoUri,
+        SELECT c.id AS id, c.displayName AS displayName, c.firstName AS firstName, c.lastName AS lastName, c.photoUri AS photoUri,
                c.isFavorite AS isFavorite,
                (SELECT p.number FROM phone_numbers p WHERE p.contactId = c.id ORDER BY p.id ASC LIMIT 1) AS primaryNumber,
                (SELECT p.label FROM phone_numbers p WHERE p.contactId = c.id ORDER BY p.id ASC LIMIT 1) AS primaryLabel,
@@ -145,7 +154,7 @@ interface ContactDao {
     fun observeSummaries(): Flow<List<ContactSummary>>
 
     @Query("""
-        SELECT c.id AS id, c.displayName AS displayName, c.photoUri AS photoUri,
+        SELECT c.id AS id, c.displayName AS displayName, c.firstName AS firstName, c.lastName AS lastName, c.photoUri AS photoUri,
                c.isFavorite AS isFavorite,
                (SELECT p.number FROM phone_numbers p WHERE p.contactId = c.id ORDER BY p.id ASC LIMIT 1) AS primaryNumber,
                (SELECT p.label FROM phone_numbers p WHERE p.contactId = c.id ORDER BY p.id ASC LIMIT 1) AS primaryLabel,
@@ -156,7 +165,7 @@ interface ContactDao {
     fun observeFavoriteSummaries(): Flow<List<ContactSummary>>
 
     @Query("""
-        SELECT c.id AS id, c.displayName AS displayName, c.photoUri AS photoUri,
+        SELECT c.id AS id, c.displayName AS displayName, c.firstName AS firstName, c.lastName AS lastName, c.photoUri AS photoUri,
                c.isFavorite AS isFavorite,
                (SELECT p.number FROM phone_numbers p WHERE p.contactId = c.id ORDER BY p.id ASC LIMIT 1) AS primaryNumber,
                (SELECT p.label FROM phone_numbers p WHERE p.contactId = c.id ORDER BY p.id ASC LIMIT 1) AS primaryLabel,
@@ -168,7 +177,7 @@ interface ContactDao {
     fun observeSummariesForTag(tagId: Long): Flow<List<ContactSummary>>
 
     @Query("""
-        SELECT c.id AS id, c.displayName AS displayName, c.photoUri AS photoUri,
+        SELECT c.id AS id, c.displayName AS displayName, c.firstName AS firstName, c.lastName AS lastName, c.photoUri AS photoUri,
                c.isFavorite AS isFavorite,
                (SELECT p.number FROM phone_numbers p WHERE p.contactId = c.id ORDER BY p.id ASC LIMIT 1) AS primaryNumber,
                (SELECT p.label FROM phone_numbers p WHERE p.contactId = c.id ORDER BY p.id ASC LIMIT 1) AS primaryLabel,
@@ -179,7 +188,7 @@ interface ContactDao {
     fun observeFrequent(limit: Int): Flow<List<ContactSummary>>
 
     @Query("""
-        SELECT c.id AS id, c.displayName AS displayName, c.photoUri AS photoUri,
+        SELECT c.id AS id, c.displayName AS displayName, c.firstName AS firstName, c.lastName AS lastName, c.photoUri AS photoUri,
                c.isFavorite AS isFavorite,
                (SELECT p.number FROM phone_numbers p WHERE p.contactId = c.id ORDER BY p.id ASC LIMIT 1) AS primaryNumber,
                (SELECT p.label FROM phone_numbers p WHERE p.contactId = c.id ORDER BY p.id ASC LIMIT 1) AS primaryLabel,
@@ -190,7 +199,7 @@ interface ContactDao {
     fun observeRecentContacts(limit: Int): Flow<List<ContactSummary>>
 
     @Query("""
-        SELECT c.id AS id, c.displayName AS displayName, c.photoUri AS photoUri,
+        SELECT c.id AS id, c.displayName AS displayName, c.firstName AS firstName, c.lastName AS lastName, c.photoUri AS photoUri,
                c.isFavorite AS isFavorite,
                (SELECT p.number FROM phone_numbers p WHERE p.contactId = c.id ORDER BY p.id ASC LIMIT 1) AS primaryNumber,
                (SELECT p.label FROM phone_numbers p WHERE p.contactId = c.id ORDER BY p.id ASC LIMIT 1) AS primaryLabel,
@@ -215,6 +224,8 @@ interface ContactDao {
 data class ContactSummary(
     val id: Long,
     val displayName: String,
+    val firstName: String? = null,
+    val lastName: String? = null,
     val photoUri: String?,
     val isFavorite: Boolean,
     val primaryNumber: String?,

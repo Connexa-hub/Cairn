@@ -31,7 +31,9 @@ object CallManager {
         val canSwap: Boolean,
         val isConference: Boolean,
         val conferenceableCount: Int,
-        val disconnectCause: String?
+        val disconnectCause: String?,
+        /** Telecom account id for the SIM badge; match via [SimSelection]. */
+        val accountHandleId: String? = null
     ) {
         val isRinging: Boolean get() = state == Call.STATE_RINGING
         val isActive: Boolean get() = state == Call.STATE_ACTIVE
@@ -161,7 +163,8 @@ object CallManager {
             disconnectCause = if (state == Call.STATE_DISCONNECTED) {
                 runCatching { details?.disconnectCause?.label?.toString() }.getOrNull()
                     ?.takeIf { it.isNotBlank() }
-            } else null
+            } else null,
+            accountHandleId = runCatching { details?.accountHandle?.id }.getOrNull()
         )
     }
 
