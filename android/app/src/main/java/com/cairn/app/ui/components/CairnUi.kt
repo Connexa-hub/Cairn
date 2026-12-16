@@ -12,6 +12,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -43,6 +44,9 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
@@ -87,34 +91,61 @@ fun avatarColorFor(name: String?): Color {
 }
 
 /**
- * The Cairn mark: a dot over three stacked stones (widest at the base),
- * matching the launcher icon. [width] is the base stone's width.
+ * The Cairn mark (Icon H, chosen 2026-12-16): a bold letter C holding a
+ * telephone handset, redrawn as clean vectors from the transparent PNGs —
+ * no background baked in. Theme-aware both ways Akinade asked for: on
+ * light surfaces the C takes the accent colour with a dark handset; on
+ * dark surfaces the C is white and the handset takes the accent, so
+ * changing the accent recolours the icon everywhere in-app, exactly,
+ * including custom colours. [stoneColor] overrides the C colour when a
+ * caller sits on a coloured page (onboarding).
  */
 @Composable
 fun CairnMark(
     width: Dp,
-    stoneColor: Color = Color.White,
+    stoneColor: Color? = null,
     accentColor: Color = MaterialTheme.colorScheme.primary,
     modifier: Modifier = Modifier
 ) {
-    val barHeight = width * 0.16f
-    Column(
-        modifier,
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(width * 0.07f)
-    ) {
-        Box(Modifier.size(width * 0.20f).clip(CircleShape).background(accentColor))
-        Box(
-            Modifier.width(width * 0.52f).height(barHeight)
-                .clip(CircleShape).background(stoneColor)
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val cColor = stoneColor ?: when {
+        dark -> Color.White
+        // A near-white accent would vanish on light surfaces.
+        accentColor.luminance() > 0.85f -> Color(0xFF111111)
+        else -> accentColor
+    }
+    val handsetColor = when {
+        // Caller pinned the C colour (coloured page / watermark): trust
+        // the accent they passed for the handset too.
+        stoneColor != null -> accentColor
+        dark && accentColor.luminance() < 0.08f -> Color(0xFFBDBDBD)
+        dark -> accentColor
+        else -> Color(0xFF063D1A)
+    }
+    Canvas(modifier.size(width)) {
+        val w = size.minDimension
+        val cStroke = w * 0.27f
+        // C: arc opening to the right (45° -> 315° through the left).
+        drawArc(
+            color = cColor,
+            startAngle = 45f,
+            sweepAngle = 270f,
+            useCenter = false,
+            topLeft = Offset(cStroke / 2f, cStroke / 2f),
+            size = androidx.compose.ui.geometry.Size(w - cStroke, w - cStroke),
+            style = Stroke(width = cStroke, cap = StrokeCap.Round)
         )
-        Box(
-            Modifier.width(width * 0.76f).height(barHeight)
-                .clip(CircleShape).background(stoneColor)
-        )
-        Box(
-            Modifier.width(width).height(barHeight)
-                .clip(CircleShape).background(accentColor)
+        // Handset: shallow arc cradled inside the C.
+        val hRadius = w * 0.27f
+        val hStroke = w * 0.145f
+        drawArc(
+            color = handsetColor,
+            startAngle = 160f,
+            sweepAngle = 200f,
+            useCenter = false,
+            topLeft = Offset(w / 2f - hRadius, w * 0.54f - hRadius),
+            size = androidx.compose.ui.geometry.Size(hRadius * 2f, hRadius * 2f),
+            style = Stroke(width = hStroke, cap = StrokeCap.Round)
         )
     }
 }
@@ -182,7 +213,9 @@ fun CairnAvatar(
             when {
                 bmp != null || custom != null -> Color.Transparent
                 avatarStyle == "initials" -> avatarColorFor(name)
-                else -> Color.Black
+                // Icon H is transparent by design: only a whisper of a
+                // disc so the avatar still reads as a circle in lists.
+                else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
             }
         ),
         contentAlignment = Alignment.Center
@@ -203,7 +236,7 @@ fun CairnAvatar(
                 fontSize = (size.value * 0.36f).sp,
                 textAlign = TextAlign.Center
             )
-            else -> CairnMark(width = size * 0.62f)
+            else -> CairnMark(width = size * 0.80f)
         }
     }
 }

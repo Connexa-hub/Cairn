@@ -60,6 +60,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import com.cairn.app.LauncherIcons
 import com.cairn.app.data.preferences.CairnPreferences
 import com.cairn.app.data.preferences.PreferencesRepository
 import com.cairn.app.ui.components.CairnAvatar
@@ -88,8 +89,11 @@ class AppearanceViewModel @Inject constructor(
     /** Kept for compatibility; maps onto [setThemeMode]. */
     fun setDarkTheme(dark: Boolean) = setThemeMode(if (dark) "dark" else "light")
 
-    fun setAccentColor(argb: Long) {
+    fun setAccentColor(context: android.content.Context, argb: Long) {
         viewModelScope.launch { preferencesRepository.setAccentColor(argb) }
+        // Recolour the home-screen icon too (preset alias; custom colours
+        // map to the nearest preset — Android has no runtime icon tint).
+        LauncherIcons.sync(context, argb)
     }
 
     fun setDynamicColor(dynamic: Boolean) {
@@ -140,18 +144,9 @@ private val startRoutes = listOf(
     "dialpad" to "Dialpad"
 )
 
-/** Accent presets: name to ARGB. Black/white are the monochrome pair. */
-private val accentPresets: List<Pair<String, Long>> = listOf(
-    "Cairn Green" to 0xFF00D632L,
-    "Blue" to 0xFF2D9CDBL,
-    "Purple" to 0xFF9B51E0L,
-    "Pink" to 0xFFFF4D8DL,
-    "Orange" to 0xFFFF7A33L,
-    "Red" to 0xFFFF3B30L,
-    "Teal" to 0xFF00B8A9L,
-    "Black" to 0xFF111111L,
-    "White" to 0xFFF5F5F5L
-)
+/** Accent presets, shared with the launcher-icon aliases. */
+private val accentPresets: List<Pair<String, Long>> =
+    LauncherIcons.presets.map { it.name to it.argb }
 
 private val themeModes = listOf(
     "dark" to "Dark",
@@ -283,7 +278,7 @@ fun AppearanceScreen(
                                 name = name,
                                 color = Color(argb),
                                 selected = preferences.accentColorArgb == argb,
-                                onClick = { viewModel.setAccentColor(argb) }
+                                onClick = { viewModel.setAccentColor(context, argb) }
                             )
                         }
                     }
@@ -296,8 +291,12 @@ fun AppearanceScreen(
                     onClick = { customPickerOpen = true }
                 )
                 Text(
-                    "The accent recolours buttons, pills, tabs and the call " +
-                        "screen across Cairn.",
+                    "The accent recolours buttons, pills, tabs, the call " +
+                        "screen and the Cairn icon/avatar across Cairn, and " +
+                        "the home-screen icon too. Android cannot tint a " +
+                        "launcher icon to a custom colour, so a custom " +
+                        "accent uses the nearest preset icon on the home " +
+                        "screen while staying exact inside Cairn.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 10.dp)
@@ -416,7 +415,7 @@ fun AppearanceScreen(
             initial = accent,
             onDismiss = { customPickerOpen = false },
             onPick = { color ->
-                viewModel.setAccentColor(color.toArgb().toLong() and 0xFFFFFFFFL)
+                viewModel.setAccentColor(context, color.toArgb().toLong() and 0xFFFFFFFFL)
                 customPickerOpen = false
             }
         )

@@ -47,6 +47,11 @@ class MainActivity : FragmentActivity() {
         observeFavoritesForWidget()
         setContent {
             val prefs by preferences.preferences.collectAsState(initial = CairnPreferences())
+            // Keep the launcher icon in step with the saved accent
+            // (covers accents chosen before v1.4.1 and custom colours).
+            LaunchedEffect(prefs.accentColorArgb) {
+                LauncherIcons.sync(this@MainActivity, prefs.accentColorArgb)
+            }
             LaunchedEffect(prefs.screenshotProtection) {
                 if (prefs.screenshotProtection) {
                     window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
