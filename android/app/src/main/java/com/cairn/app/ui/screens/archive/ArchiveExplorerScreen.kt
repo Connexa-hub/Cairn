@@ -1,23 +1,49 @@
 package com.cairn.app.ui.screens.archive
 
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material3.*
+import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.LoadState
 import androidx.paging.compose.collectAsLazyPagingItems
 import com.cairn.app.data.local.entity.CallType
-import com.cairn.app.ui.components.CallRow
+import com.cairn.app.domain.PhoneGrouping
+import com.cairn.app.telephony.CallActions
+import com.cairn.app.ui.components.CairnHeader
+import com.cairn.app.ui.components.CallHistoryRow
+import com.cairn.app.ui.components.EmptyState
+import com.cairn.app.ui.components.PillTabs
+import com.cairn.app.ui.theme.CairnColors
+import java.text.NumberFormat
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.Locale
 
 private val TypeFilters: List<Pair<CallType?, String>> = listOf(
     null to "All",
@@ -29,10 +55,10 @@ private val TypeFilters: List<Pair<CallType?, String>> = listOf(
 )
 
 /**
- * Raw, filterable view over the entire archive — browse everything,
- * narrowed by call type and/or year.
+ * The whole archive, browsable: a bold stats header, pill filters for type
+ * and year, and grouped call history with one-tap call-back. Filtering is
+ * the ViewModel's (repository paging); this screen is pure presentation.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ArchiveExplorerScreen(
     onBack: () -> Unit,
@@ -43,84 +69,194 @@ fun ArchiveExplorerScreen(
     val selectedType by viewModel.selectedType.collectAsStateWithLifecycle()
     val selectedYear by viewModel.selectedYear.collectAsStateWithLifecycle()
     val availableYears by viewModel.availableYears.collectAsStateWithLifecycle()
+    val totalCalls by viewModel.totalCalls.collectAsStateWithLifecycle()
+    val context = LocalContext.current
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Archive Explorer") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "Back")
-                    }
+    val filtersActive = selectedType != null || selectedYear != null
+    val typeIndex = TypeFilters.indexOfFirst { it.first == selectedType }.coerceAtLeast(0)
+    val yearTabs = listOf("All years") + availableYears
+    val yearIndex = if (selectedYear == null) 0
+    else (availableYears.indexOf(selectedYear.toString()) + 1).coerceAtLeast(0)
+
+    Column(
+        Modifier.fillMaxSize().padding(horizontal = 20.dp)
+    ) {
+        Spacer(Modifier.height(18.dp))
+        CairnHeader(
+            title = "Archive",
+            subtitle = "Every call, kept forever. Nothing auto-deleted.",
+            onBack = onBack
+        )
+        Spacer(Modifier.height(20.dp))
+        ArchiveStatsHeader(
+            totalCalls = totalCalls,
+            availableYears = availableYears,
+            activeFilterLabel = buildString {
+                append(TypeFilters[typeIndex].second)
+                if (selectedYear != null) append(" · $selectedYear")
+            }
+        )
+        Spacer(Modifier.height(20.dp))
+        PillTabs(
+            tabs = TypeFilters.map { it.second },
+            selectedIndex = typeIndex,
+            onSelect = { viewModel.setType(TypeFilters[it].first) }
+        )
+        if (availableYears.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            PillTabs(
+                tabs = yearTabs,
+                selectedIndex = yearIndex,
+                onSelect = { index ->
+                    viewModel.setYear(
+                        if (index == 0) null else availableYears[index - 1].toIntOrNull()
+                    )
                 }
             )
         }
-    ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(TypeFilters) { (type, label) ->
-                    FilterChip(
-                        selected = selectedType == type,
-                        onClick = { viewModel.setType(type) },
-                        label = { Text(label) }
-                    )
-                }
-            }
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                item {
-                    FilterChip(
-                        selected = selectedYear == null,
-                        onClick = { viewModel.setYear(null) },
-                        label = { Text("All years") }
-                    )
-                }
-                items(availableYears) { year ->
-                    FilterChip(
-                        selected = selectedYear == year.toIntOrNull(),
-                        onClick = { viewModel.setYear(year.toIntOrNull()) },
-                        label = { Text(year) }
-                    )
-                }
-            }
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+        Spacer(Modifier.height(10.dp))
 
-            when {
-                calls.loadState.refresh is LoadState.Loading && calls.itemCount == 0 -> {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
-                    }
+        when {
+            calls.loadState.refresh is LoadState.Loading && calls.itemCount == 0 -> {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = CairnColors.green)
                 }
-                calls.itemCount == 0 -> {
-                    Box(
-                        Modifier.fillMaxSize().padding(32.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("No calls match", style = MaterialTheme.typography.titleMedium)
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                "Try a different type or year — or archive more calls first.",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+            }
+            calls.itemCount == 0 -> {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                    EmptyState(
+                        icon = Icons.Filled.Archive,
+                        title = if (filtersActive) "Nothing in this slice"
+                        else "The archive is empty",
+                        message = if (filtersActive) {
+                            "No ${TypeFilters[typeIndex].second.lowercase()} calls" +
+                                (selectedYear?.let { " in $it" } ?: "") +
+                                ". Widen the filters and they'll come back."
+                        } else {
+                            "Once Cairn archives your call log, every call " +
+                                "you've ever made will live here."
+                        },
+                        actionLabel = if (filtersActive) "Clear filters" else null,
+                        onAction = if (filtersActive) viewModel::clearFilters else null
+                    )
+                }
+            }
+            else -> {
+                val today = LocalDate.now()
+                val zone = ZoneId.systemDefault()
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(top = 6.dp, bottom = 28.dp)
+                ) {
+                    items(calls.itemCount, key = { index ->
+                        calls.peek(index)?.id?.let { "call-$it" } ?: "call-index-$index"
+                    }) { index ->
+                        val call = calls[index]
+                        if (call != null) {
+                            val header = PhoneGrouping.historyHeader(
+                                call.timestampEpoch, today, zone
                             )
+                            val previous = if (index > 0) calls.peek(index - 1) else null
+                            val showHeader = previous == null ||
+                                PhoneGrouping.historyHeader(
+                                    previous.timestampEpoch, today, zone
+                                ) != header
+                            Column {
+                                if (showHeader) {
+                                    Text(
+                                        header.uppercase(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(top = 12.dp, bottom = 2.dp)
+                                    )
+                                }
+                                CallHistoryRow(
+                                    name = call.contactNameSnapshot
+                                        ?.takeIf { it.isNotBlank() } ?: call.rawNumber,
+                                    number = call.rawNumber,
+                                    type = call.callType,
+                                    timestampEpoch = call.timestampEpoch,
+                                    durationSeconds = call.durationSeconds,
+                                    onClick = { onOpenCall(call.id) },
+                                    onCallBack = {
+                                        CallActions.placeCall(context, call.rawNumber)
+                                    }
+                                )
+                            }
                         }
                     }
-                }
-                else -> {
-                    LazyColumn(Modifier.fillMaxSize()) {
-                        items(calls.itemCount) { index ->
-                            calls[index]?.let { call ->
-                                CallRow(call = call, onClick = { onOpenCall(call.id) })
+                    if (calls.loadState.append is LoadState.Loading) {
+                        item(key = "append-loading") {
+                            Box(
+                                Modifier.fillMaxWidth().padding(vertical = 20.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator(
+                                    color = CairnColors.green,
+                                    modifier = Modifier.size(28.dp)
+                                )
                             }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+/** Black hero strip: archive size huge, span and current slice as pills. */
+@Composable
+private fun ArchiveStatsHeader(
+    totalCalls: Long,
+    availableYears: List<String>,
+    activeFilterLabel: String
+) {
+    Surface(
+        color = Color.Black,
+        shape = RoundedCornerShape(32.dp),
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp, MaterialTheme.colorScheme.outline
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(Modifier.padding(24.dp)) {
+            Text(
+                "CALLS IN YOUR ARCHIVE",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White.copy(alpha = 0.6f)
+            )
+            Text(
+                NumberFormat.getIntegerInstance(androidx.compose.ui.platform.LocalConfiguration.current.locales[0]).format(totalCalls),
+                style = MaterialTheme.typography.displayMedium,
+                color = CairnColors.green,
+                maxLines = 1
+            )
+            Spacer(Modifier.height(14.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (availableYears.isNotEmpty()) {
+                    val span = if (availableYears.size == 1) availableYears.first()
+                    else "${availableYears.min()} – ${availableYears.max()}"
+                    HeaderChip(span)
+                }
+                HeaderChip("Showing: $activeFilterLabel", green = true)
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeaderChip(text: String, green: Boolean = false) {
+    Surface(
+        color = if (green) CairnColors.green else Color.White.copy(alpha = 0.14f),
+        shape = CircleShape
+    ) {
+        Text(
+            text,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (green) Color.Black else Color.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+        )
     }
 }

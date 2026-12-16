@@ -4,13 +4,16 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.paging.cachedIn
+import com.cairn.app.data.local.dao.ContactSummary
 import com.cairn.app.data.repository.CallLogRepository
 import com.cairn.app.data.repository.ContactRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -31,6 +34,10 @@ class ContactDetailViewModel @Inject constructor(
     val tags = contactRepository.tagsFor(contactId)
     val allTags = contactRepository.tags()
     val calls = callLogRepository.forContact(contactId).cachedIn(viewModelScope)
+
+    /** Call count / last-call stats for the hero stat strip. */
+    val summary: Flow<ContactSummary?> = contactRepository.summaries()
+        .map { summaries -> summaries.firstOrNull { it.id == contactId } }
 
     private val _status = MutableStateFlow<String?>(null)
     val status: StateFlow<String?> = _status.asStateFlow()
@@ -64,7 +71,7 @@ class ContactDetailViewModel @Inject constructor(
     }
 
     /** Creates a tag and immediately applies it to this contact. */
-    fun createTag(name: String, colorHex: String = "#FF7A33") {
+    fun createTag(name: String, colorHex: String = "#00D632") {
         val trimmed = name.trim()
         if (trimmed.isBlank()) return
         viewModelScope.launch {

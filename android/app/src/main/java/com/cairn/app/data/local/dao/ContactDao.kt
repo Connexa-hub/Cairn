@@ -130,4 +130,97 @@ interface ContactDao {
 
     @Query("SELECT COUNT(*) FROM contacts")
     suspend fun contactCount(): Int
+
+    // ---- 1.1 summaries: real contact-list rows in one query ----
+
+    @Query("""
+        SELECT c.id AS id, c.displayName AS displayName, c.photoUri AS photoUri,
+               c.isFavorite AS isFavorite,
+               (SELECT p.number FROM phone_numbers p WHERE p.contactId = c.id ORDER BY p.id ASC LIMIT 1) AS primaryNumber,
+               (SELECT p.label FROM phone_numbers p WHERE p.contactId = c.id ORDER BY p.id ASC LIMIT 1) AS primaryLabel,
+               (SELECT COUNT(*) FROM call_logs cl WHERE cl.contactId = c.id) AS callCount,
+               (SELECT MAX(cl.timestampEpoch) FROM call_logs cl WHERE cl.contactId = c.id) AS lastCallEpoch
+        FROM contacts c ORDER BY c.displayName COLLATE NOCASE ASC
+    """)
+    fun observeSummaries(): Flow<List<ContactSummary>>
+
+    @Query("""
+        SELECT c.id AS id, c.displayName AS displayName, c.photoUri AS photoUri,
+               c.isFavorite AS isFavorite,
+               (SELECT p.number FROM phone_numbers p WHERE p.contactId = c.id ORDER BY p.id ASC LIMIT 1) AS primaryNumber,
+               (SELECT p.label FROM phone_numbers p WHERE p.contactId = c.id ORDER BY p.id ASC LIMIT 1) AS primaryLabel,
+               (SELECT COUNT(*) FROM call_logs cl WHERE cl.contactId = c.id) AS callCount,
+               (SELECT MAX(cl.timestampEpoch) FROM call_logs cl WHERE cl.contactId = c.id) AS lastCallEpoch
+        FROM contacts c WHERE c.isFavorite = 1 ORDER BY c.displayName COLLATE NOCASE ASC
+    """)
+    fun observeFavoriteSummaries(): Flow<List<ContactSummary>>
+
+    @Query("""
+        SELECT c.id AS id, c.displayName AS displayName, c.photoUri AS photoUri,
+               c.isFavorite AS isFavorite,
+               (SELECT p.number FROM phone_numbers p WHERE p.contactId = c.id ORDER BY p.id ASC LIMIT 1) AS primaryNumber,
+               (SELECT p.label FROM phone_numbers p WHERE p.contactId = c.id ORDER BY p.id ASC LIMIT 1) AS primaryLabel,
+               (SELECT COUNT(*) FROM call_logs cl WHERE cl.contactId = c.id) AS callCount,
+               (SELECT MAX(cl.timestampEpoch) FROM call_logs cl WHERE cl.contactId = c.id) AS lastCallEpoch
+        FROM contacts c INNER JOIN contact_tags ct ON ct.contactId = c.id
+        WHERE ct.tagId = :tagId ORDER BY c.displayName COLLATE NOCASE ASC
+    """)
+    fun observeSummariesForTag(tagId: Long): Flow<List<ContactSummary>>
+
+    @Query("""
+        SELECT c.id AS id, c.displayName AS displayName, c.photoUri AS photoUri,
+               c.isFavorite AS isFavorite,
+               (SELECT p.number FROM phone_numbers p WHERE p.contactId = c.id ORDER BY p.id ASC LIMIT 1) AS primaryNumber,
+               (SELECT p.label FROM phone_numbers p WHERE p.contactId = c.id ORDER BY p.id ASC LIMIT 1) AS primaryLabel,
+               COUNT(cl.id) AS callCount, MAX(cl.timestampEpoch) AS lastCallEpoch
+        FROM contacts c INNER JOIN call_logs cl ON cl.contactId = c.id
+        GROUP BY c.id ORDER BY callCount DESC, lastCallEpoch DESC LIMIT :limit
+    """)
+    fun observeFrequent(limit: Int): Flow<List<ContactSummary>>
+
+    @Query("""
+        SELECT c.id AS id, c.displayName AS displayName, c.photoUri AS photoUri,
+               c.isFavorite AS isFavorite,
+               (SELECT p.number FROM phone_numbers p WHERE p.contactId = c.id ORDER BY p.id ASC LIMIT 1) AS primaryNumber,
+               (SELECT p.label FROM phone_numbers p WHERE p.contactId = c.id ORDER BY p.id ASC LIMIT 1) AS primaryLabel,
+               COUNT(cl.id) AS callCount, MAX(cl.timestampEpoch) AS lastCallEpoch
+        FROM contacts c INNER JOIN call_logs cl ON cl.contactId = c.id
+        GROUP BY c.id ORDER BY lastCallEpoch DESC LIMIT :limit
+    """)
+    fun observeRecentContacts(limit: Int): Flow<List<ContactSummary>>
+
+    @Query("""
+        SELECT c.id AS id, c.displayName AS displayName, c.photoUri AS photoUri,
+               c.isFavorite AS isFavorite,
+               (SELECT p.number FROM phone_numbers p WHERE p.contactId = c.id ORDER BY p.id ASC LIMIT 1) AS primaryNumber,
+               (SELECT p.label FROM phone_numbers p WHERE p.contactId = c.id ORDER BY p.id ASC LIMIT 1) AS primaryLabel,
+               COUNT(cl.id) AS callCount, MAX(cl.timestampEpoch) AS lastCallEpoch
+        FROM contacts c INNER JOIN call_logs cl ON cl.contactId = c.id
+        WHERE cl.callType IN ('MISSED', 'REJECTED')
+        GROUP BY c.id ORDER BY lastCallEpoch DESC LIMIT :limit
+    """)
+    fun observeMissedContacts(limit: Int): Flow<List<ContactSummary>>
+
+    @Query("""
+        SELECT t.id AS id, t.name AS name, t.colorHex AS colorHex,
+               (SELECT COUNT(*) FROM contact_tags ct WHERE ct.tagId = t.id) AS contactCount
+        FROM tags t ORDER BY t.name COLLATE NOCASE ASC
+    """)
+    fun observeTagCounts(): Flow<List<TagCount>>
+
+    @Query("SELECT * FROM phone_numbers ORDER BY contactId ASC, id ASC")
+    fun observeAllNumbers(): Flow<List<PhoneNumberEntity>>
 }
+
+data class ContactSummary(
+    val id: Long,
+    val displayName: String,
+    val photoUri: String?,
+    val isFavorite: Boolean,
+    val primaryNumber: String?,
+    val primaryLabel: String?,
+    val callCount: Int,
+    val lastCallEpoch: Long?
+)
+
+data class TagCount(val id: Long, val name: String, val colorHex: String, val contactCount: Int)

@@ -2,6 +2,8 @@ package com.cairn.app.ui.screens.tags
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.cairn.app.data.local.dao.ContactSummary
+import com.cairn.app.data.local.dao.TagCount
 import com.cairn.app.data.local.entity.ContactEntity
 import com.cairn.app.data.local.entity.TagEntity
 import com.cairn.app.data.repository.ContactRepository
@@ -21,6 +23,22 @@ class TagsViewModel @Inject constructor(
 
     val tags: Flow<List<TagEntity>> = contactRepository.tags()
     val allContacts: Flow<List<ContactEntity>> = contactRepository.allContacts()
+
+    // ---- 1.1 groups: counts, smart groups, rich member rows ----
+
+    /** User groups with member counts, for the group cards. */
+    val tagCounts: Flow<List<TagCount>> = contactRepository.tagCounts()
+
+    /** Every contact as a rich row — feeds the add-people picker. */
+    val allSummaries: Flow<List<ContactSummary>> = contactRepository.summaries()
+
+    val favoriteSummaries: Flow<List<ContactSummary>> = contactRepository.favoriteSummaries()
+    val frequent: Flow<List<ContactSummary>> = contactRepository.frequent()
+    val recent: Flow<List<ContactSummary>> = contactRepository.recentContacts()
+    val missed: Flow<List<ContactSummary>> = contactRepository.missedContacts()
+
+    fun summariesForTag(tagId: Long): Flow<List<ContactSummary>> =
+        contactRepository.summariesForTag(tagId)
 
     private val _status = MutableStateFlow<String?>(null)
     val status: StateFlow<String?> = _status.asStateFlow()

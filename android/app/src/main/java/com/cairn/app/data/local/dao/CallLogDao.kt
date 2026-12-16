@@ -140,6 +140,78 @@ interface CallLogDao {
           AND normalizedNumber IN (SELECT normalizedNumber FROM phone_numbers)
     """)
     suspend fun relinkUnmatchedCalls(): Int
+    // ---- 1.1 history summaries joined with contact photo/favorite ----
+
+    @Query("""
+        SELECT cl.id AS id, cl.contactId AS contactId, cl.rawNumber AS rawNumber,
+               cl.callType AS callType, cl.timestampEpoch AS timestampEpoch,
+               cl.durationSeconds AS durationSeconds,
+               cl.contactNameSnapshot AS contactNameSnapshot,
+               c.displayName AS contactDisplayName, c.photoUri AS photoUri,
+               COALESCE(c.isFavorite, 0) AS isFavorite
+        FROM call_logs cl LEFT JOIN contacts c ON c.id = cl.contactId
+        ORDER BY cl.timestampEpoch DESC, cl.id DESC
+    """)
+    fun pagingSummaries(): PagingSource<Int, CallSummary>
+
+    @Query("""
+        SELECT cl.id AS id, cl.contactId AS contactId, cl.rawNumber AS rawNumber,
+               cl.callType AS callType, cl.timestampEpoch AS timestampEpoch,
+               cl.durationSeconds AS durationSeconds,
+               cl.contactNameSnapshot AS contactNameSnapshot,
+               c.displayName AS contactDisplayName, c.photoUri AS photoUri,
+               COALESCE(c.isFavorite, 0) AS isFavorite
+        FROM call_logs cl LEFT JOIN contacts c ON c.id = cl.contactId
+        WHERE cl.callType = :type
+        ORDER BY cl.timestampEpoch DESC, cl.id DESC
+    """)
+    fun pagingSummariesByType(type: CallType): PagingSource<Int, CallSummary>
+
+    @Query("""
+        SELECT cl.id AS id, cl.contactId AS contactId, cl.rawNumber AS rawNumber,
+               cl.callType AS callType, cl.timestampEpoch AS timestampEpoch,
+               cl.durationSeconds AS durationSeconds,
+               cl.contactNameSnapshot AS contactNameSnapshot,
+               c.displayName AS contactDisplayName, c.photoUri AS photoUri,
+               COALESCE(c.isFavorite, 0) AS isFavorite
+        FROM call_logs cl LEFT JOIN contacts c ON c.id = cl.contactId
+        ORDER BY cl.timestampEpoch DESC, cl.id DESC LIMIT :limit
+    """)
+    fun observeRecentSummaries(limit: Int): Flow<List<CallSummary>>
+
+    @Query("""
+        SELECT cl.id AS id, cl.contactId AS contactId, cl.rawNumber AS rawNumber,
+               cl.callType AS callType, cl.timestampEpoch AS timestampEpoch,
+               cl.durationSeconds AS durationSeconds,
+               cl.contactNameSnapshot AS contactNameSnapshot,
+               c.displayName AS contactDisplayName, c.photoUri AS photoUri,
+               COALESCE(c.isFavorite, 0) AS isFavorite
+        FROM call_logs cl LEFT JOIN contacts c ON c.id = cl.contactId
+        WHERE cl.callType IN ('MISSED', 'REJECTED')
+        ORDER BY cl.timestampEpoch DESC, cl.id DESC
+    """)
+    fun pagingSummariesMissed(): PagingSource<Int, CallSummary>
+
+    @Query("SELECT COUNT(*) FROM call_logs WHERE callType IN ('MISSED','REJECTED') AND timestampEpoch >= :sinceEpoch")
+    fun observeMissedCountSince(sinceEpoch: Long): Flow<Int>
+}
+
+data class CallSummary(
+    val id: Long,
+    val contactId: Long?,
+    val rawNumber: String,
+    val callType: CallType,
+    val timestampEpoch: Long,
+    val durationSeconds: Int,
+    val contactNameSnapshot: String?,
+    val contactDisplayName: String?,
+    val photoUri: String?,
+    val isFavorite: Boolean
+) {
+    val displayName: String
+        get() = contactDisplayName?.takeIf { it.isNotBlank() }
+            ?: contactNameSnapshot?.takeIf { it.isNotBlank() }
+            ?: rawNumber
 }
 
 data class ContactCallCount(val contactId: Long, val cnt: Int)

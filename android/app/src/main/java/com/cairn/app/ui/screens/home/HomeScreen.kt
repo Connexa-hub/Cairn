@@ -1,36 +1,108 @@
 package com.cairn.app.ui.screens.home
 
+import android.app.role.RoleManager
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.telecom.TelecomManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
+import androidx.compose.material.icons.automirrored.filled.CallMissed
+import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Dialpad
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Label
+import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Whatshot
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
-import androidx.paging.LoadState
-import androidx.paging.compose.collectAsLazyPagingItems
-import com.cairn.app.ui.components.CallRow
-import com.cairn.app.ui.components.DotMatrix
-import com.cairn.app.ui.screens.timeline.TimelineViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.cairn.app.data.local.dao.ContactSummary
+import com.cairn.app.domain.PhoneGrouping
+import com.cairn.app.telephony.CallActions
+import com.cairn.app.ui.components.CairnAvatar
+import com.cairn.app.ui.components.CallHistoryRow
+import com.cairn.app.ui.components.EmptyState
+import com.cairn.app.ui.components.PillButton
+import com.cairn.app.ui.components.SearchPill
+import com.cairn.app.ui.components.pressScale
 import com.cairn.app.ui.theme.CairnColors
+import kotlinx.coroutines.delay
+import java.text.NumberFormat
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /**
- * Search-first home. Two deliberate departures from stock Material here,
- * both aimed at not reading as "generic Google app": a quiet dot-matrix
- * texture behind the header (Nothing OS's signature decorative language,
- * used sparingly — never the focal point), and quick-access tiles that use
- * Cash-App-style confident flat color blocking (one distinct color per
- * tile) instead of identical small icon bubbles in a single repeated tint.
+ * Cairn's front door: a phone app first, an archive second. Huge wordmark,
+ * one-tap search, the default-dialer pitch (until Cairn *is* the phone app),
+ * big-avatar favorites, smart groups, chunky color-blocked tiles and the
+ * latest activity — everything thumb-sized, nothing plain.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     onOpenSearch: () -> Unit,
@@ -42,152 +114,357 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
     onOpenTags: () -> Unit,
     onOpenArchive: () -> Unit,
+    onOpenDialer: () -> Unit,
     onOpenContact: (Long) -> Unit,
     onOpenCall: (Long) -> Unit,
-    timelineViewModel: TimelineViewModel = hiltViewModel()
+    viewModel: HomeViewModel = hiltViewModel()
 ) {
-    val recentCalls = timelineViewModel.calls.collectAsLazyPagingItems()
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
 
-    Scaffold { padding ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            item { HomeHeader() }
-            item { SearchEntryField(onClick = onOpenSearch) }
-            item {
-                QuickAccessRow(
+    // Default-dialer state: checked on entry, after the role request
+    // returns, and on every resume (it can also flip in system settings).
+    var isDefaultDialer by remember { mutableStateOf(CallActions.isDefaultDialer(context)) }
+    var bannerDismissed by rememberSaveable { mutableStateOf(false) }
+    val roleLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { isDefaultDialer = CallActions.isDefaultDialer(context) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                isDefaultDialer = CallActions.isDefaultDialer(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(22.dp)
+    ) {
+        item(key = "header") {
+            Entrance(0) { HomeHeader(onOpenDialer = onOpenDialer, onOpenSettings = onOpenSettings) }
+        }
+        item(key = "search") {
+            Entrance(60) {
+                // Read-only pill: the whole surface is one big tap target into
+                // Search (which autofocuses), so no keyboard pops up here.
+                Box {
+                    SearchPill(
+                        query = "",
+                        onQueryChange = {},
+                        placeholder = "Search people, numbers, dates…"
+                    )
+                    Box(
+                        Modifier.matchParentSize().clip(CircleShape)
+                            .clickable(onClick = onOpenSearch)
+                    )
+                }
+            }
+        }
+        // Banner + stats share one item so hiding the banner leaves no
+        // double spacing gap in the column.
+        item(key = "banner-stats") {
+            Column {
+                AnimatedVisibility(
+                    visible = !isDefaultDialer && !bannerDismissed,
+                    enter = expandVertically(tween(360)) + fadeIn(tween(360)),
+                    exit = shrinkVertically(tween(280)) + fadeOut(tween(200))
+                ) {
+                    Column {
+                        DefaultDialerBanner(
+                            onMakeDefault = {
+                                requestDefaultDialer(context) { intent ->
+                                    roleLauncher.launch(intent)
+                                }
+                            },
+                            onDismiss = { bannerDismissed = true }
+                        )
+                        Spacer(Modifier.height(22.dp))
+                    }
+                }
+                Entrance(120) { StatsStrip(state, onOpenDashboard = onOpenDashboard) }
+            }
+        }
+
+        if (!state.loaded) {
+            item(key = "loading") {
+                Box(
+                    Modifier.fillMaxWidth().padding(vertical = 36.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(color = CairnColors.green)
+                }
+            }
+        } else if (state.isEmptyArchive) {
+            item(key = "empty") {
+                Entrance(180) {
+                    EmptyState(
+                        icon = Icons.Filled.Phone,
+                        title = "Your phone story starts here",
+                        message = "Once Cairn can see your contacts and call log, this " +
+                            "screen fills up with your people, your favorites and " +
+                            "every call — archived forever, on this device.",
+                        actionLabel = "Check permissions",
+                        onAction = onOpenSettings
+                    )
+                }
+            }
+        } else {
+            if (state.favorites.isNotEmpty()) {
+                item(key = "favorites") {
+                    Entrance(180) {
+                        Column {
+                            SectionRow("Favorites", actionLabel = "See all", onAction = onOpenFavorites)
+                            Spacer(Modifier.height(14.dp))
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                                items(state.favorites, key = { it.id }) { contact ->
+                                    FavoriteBubble(
+                                        contact = contact,
+                                        onOpen = { onOpenContact(contact.id) },
+                                        onCall = contact.primaryNumber?.let { number ->
+                                            { CallActions.placeCall(context, number) }
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            item(key = "smart-groups") {
+                Entrance(240) {
+                    SmartGroups(
+                        state = state,
+                        onFrequent = onOpenContacts,
+                        onRecent = onOpenTimeline,
+                        onMissed = onOpenArchive,
+                        onFavorites = onOpenFavorites
+                    )
+                }
+            }
+        }
+
+        item(key = "tiles") {
+            Entrance(300) {
+                QuickTiles(
                     onOpenContacts = onOpenContacts,
                     onOpenTimeline = onOpenTimeline,
                     onOpenDashboard = onOpenDashboard,
-                    onOpenFavorites = onOpenFavorites,
-                    onOpenBackup = onOpenBackup
-                )
-            }
-            item {
-                MoreEntries(
-                    onOpenSettings = onOpenSettings,
                     onOpenTags = onOpenTags,
-                    onOpenArchive = onOpenArchive
+                    onOpenArchive = onOpenArchive,
+                    onOpenBackup = onOpenBackup,
+                    onOpenSettings = onOpenSettings
                 )
             }
-            item { SectionLabel("RECENT ACTIVITY", modifier = Modifier.padding(top = 8.dp)) }
-            if (recentCalls.itemCount == 0 &&
-                recentCalls.loadState.refresh is LoadState.NotLoading
-            ) {
-                item { EmptyArchiveState() }
+        }
+
+        if (state.loaded && !state.isEmptyArchive) {
+            item(key = "recent-header") {
+                SectionRow("Recent activity", actionLabel = "See all", onAction = onOpenTimeline)
             }
-            items(recentCalls.itemCount) { index ->
-                recentCalls[index]?.let { call ->
-                    CallRow(call = call, onClick = { onOpenCall(call.id) })
+            if (state.recentCalls.isEmpty()) {
+                item(key = "recent-empty") {
+                    EmptyState(
+                        icon = Icons.Filled.History,
+                        title = "No calls yet",
+                        message = "Make or receive a call and it will land here — " +
+                            "then stay in your archive for good.",
+                        actionLabel = "Open dialer",
+                        onAction = onOpenDialer
+                    )
+                }
+            } else {
+                val today = LocalDate.now()
+                val zone = ZoneId.systemDefault()
+                var lastHeader: String? = null
+                state.recentCalls.forEach { call ->
+                    val header = PhoneGrouping.historyHeader(call.timestampEpoch, today, zone)
+                    val showHeader = header != lastHeader
+                    lastHeader = header
+                    item(key = "call-${call.id}") {
+                        Column {
+                            if (showHeader) {
+                                Text(
+                                    header.uppercase(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(top = 2.dp, bottom = 2.dp)
+                                )
+                            }
+                            CallHistoryRow(
+                                name = call.displayName,
+                                number = call.rawNumber,
+                                type = call.callType,
+                                timestampEpoch = call.timestampEpoch,
+                                durationSeconds = call.durationSeconds,
+                                photoUri = call.photoUri,
+                                onClick = { onOpenCall(call.id) },
+                                onCallBack = { CallActions.placeCall(context, call.rawNumber) }
+                            )
+                        }
+                    }
                 }
             }
         }
     }
 }
 
+/** Staggered fade-and-rise entrance; runs once per section, not on re-scroll. */
 @Composable
-private fun HomeHeader() {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(88.dp)
-    ) {
-        // Quiet dot-matrix texture, confined to the right edge behind the
-        // wordmark — a nod to Nothing OS without literally copying their UI.
-        DotMatrix(
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .size(120.dp, 88.dp)
+private fun Entrance(delayMs: Long, content: @Composable () -> Unit) {
+    var visible by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (!visible) {
+            delay(delayMs)
+            visible = true
+        }
+    }
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(420)) + slideInVertically(tween(420)) { it / 5 }
+    ) { content() }
+}
+
+@Composable
+private fun HomeHeader(onOpenDialer: () -> Unit, onOpenSettings: () -> Unit) {
+    val greeting = when (LocalTime.now().hour) {
+        in 5..11 -> "Good morning"
+        in 12..16 -> "Good afternoon"
+        in 17..21 -> "Good evening"
+        else -> "Up late?"
+    }
+    val date = LocalDate.now()
+        .format(DateTimeFormatter.ofPattern("EEEE, MMMM d", androidx.compose.ui.platform.LocalConfiguration.current.locales[0]))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                "$greeting · $date".uppercase(),
+                style = MaterialTheme.typography.labelSmall,
+                color = CairnColors.green,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text("Cairn", style = MaterialTheme.typography.displayLarge)
+        }
+        CircleIconButton(
+            icon = Icons.Filled.Settings,
+            description = "Settings",
+            container = MaterialTheme.colorScheme.surfaceVariant,
+            content = MaterialTheme.colorScheme.onSurface,
+            onClick = onOpenSettings
         )
-        Text(
-            "Cairn",
-            style = MaterialTheme.typography.displayLarge,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.align(Alignment.CenterStart)
+        Spacer(Modifier.width(10.dp))
+        CircleIconButton(
+            icon = Icons.Filled.Dialpad,
+            description = "Open dialer",
+            container = CairnColors.green,
+            content = Color.Black,
+            onClick = onOpenDialer
         )
     }
 }
 
 @Composable
-private fun SectionLabel(text: String, modifier: Modifier = Modifier) {
-    Text(
-        text,
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = modifier
-    )
+private fun CircleIconButton(
+    icon: ImageVector,
+    description: String,
+    container: Color,
+    content: Color,
+    onClick: () -> Unit,
+    size: Dp = 52.dp
+) {
+    val interaction = remember { MutableInteractionSource() }
+    Surface(
+        color = container,
+        shape = CircleShape,
+        modifier = Modifier.size(size).pressScale(interaction)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = description, tint = content, modifier = Modifier.size(25.dp))
+        }
+    }
 }
 
 @Composable
-private fun SearchEntryField(onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        shape = MaterialTheme.shapes.extraLarge,
-        color = MaterialTheme.colorScheme.surface,
-        border = androidx.compose.foundation.BorderStroke(1.dp, CairnColors.hairline),
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(56.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(Icons.Default.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.width(12.dp))
+private fun SectionRow(title: String, actionLabel: String? = null, onAction: (() -> Unit)? = null) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            title.uppercase(),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f)
+        )
+        if (actionLabel != null && onAction != null) {
             Text(
-                "Search names, numbers, dates…",
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                actionLabel,
+                style = MaterialTheme.typography.labelMedium,
+                color = CairnColors.green,
+                modifier = Modifier.clip(CircleShape).clickable(onClick = onAction)
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
             )
         }
     }
 }
 
-private data class QuickTile(
-    val label: String,
-    val icon: androidx.compose.ui.graphics.vector.ImageVector,
-    val color: Color,
-    val onClick: () -> Unit
-)
-
+/** The green pitch card: shown until Cairn is the default phone app. */
 @Composable
-private fun QuickAccessRow(
-    onOpenContacts: () -> Unit,
-    onOpenTimeline: () -> Unit,
-    onOpenDashboard: () -> Unit,
-    onOpenFavorites: () -> Unit,
-    onOpenBackup: () -> Unit
-) {
-    val tiles = listOf(
-        QuickTile("Contacts", Icons.Default.Contacts, CairnColors.tileContacts, onOpenContacts),
-        QuickTile("Timeline", Icons.Default.Timeline, CairnColors.tileTimeline, onOpenTimeline),
-        QuickTile("Stats", Icons.Default.BarChart, CairnColors.tileStats, onOpenDashboard),
-        QuickTile("Favorites", Icons.Default.Star, CairnColors.tileFavorites, onOpenFavorites),
-        QuickTile("Backup", Icons.Default.Lock, CairnColors.tileBackup, onOpenBackup)
-    )
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-        tiles.forEach { tile ->
+private fun DefaultDialerBanner(onMakeDefault: () -> Unit, onDismiss: () -> Unit) {
+    Surface(
+        color = CairnColors.green,
+        shape = RoundedCornerShape(32.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Box {
+            Column(Modifier.padding(24.dp)) {
+                Surface(color = Color.Black, shape = CircleShape, modifier = Modifier.size(56.dp)) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Filled.Phone,
+                            contentDescription = null,
+                            tint = CairnColors.green,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                Text(
+                    "Make Cairn your\nphone app",
+                    style = MaterialTheme.typography.headlineLarge,
+                    color = Color.Black
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Dial, answer and archive every call from one place — " +
+                        "your history stays yours, on this device.",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = Color.Black.copy(alpha = 0.72f)
+                )
+                Spacer(Modifier.height(18.dp))
+                PillButton(
+                    text = "Set as default",
+                    onClick = onMakeDefault,
+                    icon = Icons.Filled.Call,
+                    containerColor = Color.Black,
+                    contentColor = Color.White
+                )
+            }
             Surface(
-                onClick = tile.onClick,
-                shape = MaterialTheme.shapes.large,
-                color = tile.color,
-                modifier = Modifier.weight(1f).height(80.dp)
+                color = Color.Black.copy(alpha = 0.12f),
+                shape = CircleShape,
+                modifier = Modifier.align(Alignment.TopEnd).padding(14.dp).size(36.dp)
+                    .clickable(onClick = onDismiss)
             ) {
-                Column(
-                    modifier = Modifier.fillMaxSize().padding(8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Icon(tile.icon, contentDescription = tile.label, tint = Color.White)
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        tile.label,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        Icons.Filled.Close,
+                        contentDescription = "Dismiss for now",
+                        tint = Color.Black,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
@@ -196,84 +473,303 @@ private fun QuickAccessRow(
 }
 
 /**
- * Second, quieter row of entries below the color-blocked quick-access tiles:
- * a single hairline-bordered card of list rows, so Settings/Tags/Archive read
- * as utility destinations rather than competing with the primary tiles.
+ * RoleManager request on API 29+; the pre-29 ACTION_CHANGE_DEFAULT_DIALER
+ * intent below that (and as a fallback if the role is unavailable).
  */
+private fun requestDefaultDialer(context: Context, launch: (Intent) -> Unit) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val roleManager = context.getSystemService(RoleManager::class.java)
+        if (roleManager != null &&
+            roleManager.isRoleAvailable(RoleManager.ROLE_DIALER) &&
+            !roleManager.isRoleHeld(RoleManager.ROLE_DIALER)
+        ) {
+            runCatching { launch(roleManager.createRequestRoleIntent(RoleManager.ROLE_DIALER)) }
+                .onSuccess { return }
+        }
+    }
+    runCatching {
+        launch(
+            Intent(TelecomManager.ACTION_CHANGE_DEFAULT_DIALER)
+                .putExtra(
+                    TelecomManager.EXTRA_CHANGE_DEFAULT_DIALER_PACKAGE_NAME,
+                    context.packageName
+                )
+        )
+    }
+}
+
 @Composable
-private fun MoreEntries(
-    onOpenSettings: () -> Unit,
-    onOpenTags: () -> Unit,
-    onOpenArchive: () -> Unit
-) {
-    val entries = listOf(
-        Triple("Settings", Icons.Default.Settings, onOpenSettings),
-        Triple("Tags", Icons.Default.Label, onOpenTags),
-        Triple("Archive", Icons.Default.Archive, onOpenArchive)
-    )
+private fun StatsStrip(state: HomeUiState, onOpenDashboard: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
     Surface(
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surface,
-        border = androidx.compose.foundation.BorderStroke(1.dp, CairnColors.hairline),
-        modifier = Modifier.fillMaxWidth()
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = RoundedCornerShape(32.dp),
+        modifier = Modifier.fillMaxWidth().pressScale(interaction)
+            .clickable(interactionSource = interaction, indication = null, onClick = onOpenDashboard)
     ) {
-        Column {
-            entries.forEachIndexed { index, (label, icon, onClick) ->
-                Surface(onClick = onClick, color = Color.Transparent) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                            .padding(horizontal = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+        Row(
+            Modifier.padding(horizontal = 8.dp, vertical = 20.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            StatCell(formatCount(state.contactCount.toLong()), "Contacts", Modifier.weight(1f))
+            StatDivider()
+            StatCell(formatCount(state.totalCalls), "Calls archived", Modifier.weight(1f))
+            StatDivider()
+            StatCell(
+                formatCount(state.missedToday.toLong()),
+                "Missed today",
+                Modifier.weight(1f),
+                valueColor = if (state.missedToday > 0) CairnColors.danger
+                else MaterialTheme.colorScheme.onSurface
+            )
+        }
+    }
+}
+
+@Composable
+private fun StatCell(
+    value: String,
+    label: String,
+    modifier: Modifier = Modifier,
+    valueColor: Color = MaterialTheme.colorScheme.onSurface
+) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(value, style = MaterialTheme.typography.headlineMedium, color = valueColor, maxLines = 1)
+        Spacer(Modifier.height(2.dp))
+        Text(
+            label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun StatDivider() {
+    Box(Modifier.width(1.dp).height(44.dp).background(MaterialTheme.colorScheme.outline))
+}
+
+/** Big favorite avatar: tap opens the person, long-press or the green badge calls. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun FavoriteBubble(contact: ContactSummary, onOpen: () -> Unit, onCall: (() -> Unit)?) {
+    val interaction = remember { MutableInteractionSource() }
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.width(84.dp).pressScale(interaction)
+            .combinedClickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = onOpen,
+                onLongClick = onCall
+            )
+    ) {
+        Box {
+            CairnAvatar(contact.displayName, contact.photoUri, size = 76.dp)
+            if (onCall != null) {
+                Surface(
+                    color = CairnColors.green,
+                    shape = CircleShape,
+                    modifier = Modifier.align(Alignment.BottomEnd).size(30.dp)
+                        .clickable(onClick = onCall)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            icon,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Text(label, modifier = Modifier.weight(1f))
-                        Icon(
-                            Icons.Default.ChevronRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            Icons.Filled.Call,
+                            contentDescription = "Call ${contact.displayName}",
+                            tint = Color.Black,
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }
-                if (index != entries.lastIndex) {
-                    HorizontalDivider(
-                        color = CairnColors.hairline,
-                        modifier = Modifier.padding(horizontal = 16.dp)
-                    )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            contact.displayName.substringBefore(' '),
+            style = MaterialTheme.typography.labelMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
+@Composable
+private fun SmartGroups(
+    state: HomeUiState,
+    onFrequent: () -> Unit,
+    onRecent: () -> Unit,
+    onMissed: () -> Unit,
+    onFavorites: () -> Unit
+) {
+    Column {
+        SectionRow("Smart groups")
+        Spacer(Modifier.height(14.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            SmartGroupCard(
+                icon = Icons.Filled.Whatshot,
+                count = cappedCount(state.frequent.size),
+                label = "Frequent",
+                subtitle = state.frequent.firstOrNull()?.displayName ?: "Your regulars",
+                color = CairnColors.blue,
+                contentColor = Color.White,
+                onClick = onFrequent,
+                modifier = Modifier.weight(1f)
+            )
+            SmartGroupCard(
+                icon = Icons.Filled.History,
+                count = cappedCount(state.recentContacts.size),
+                label = "Recent",
+                subtitle = state.recentContacts.firstOrNull()?.displayName ?: "Latest people",
+                color = CairnColors.purple,
+                contentColor = Color.White,
+                onClick = onRecent,
+                modifier = Modifier.weight(1f)
+            )
+        }
+        Spacer(Modifier.height(14.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            SmartGroupCard(
+                icon = Icons.AutoMirrored.Filled.CallMissed,
+                count = cappedCount(state.missedContacts.size),
+                label = "Missed",
+                subtitle = if (state.missedToday > 0) "${state.missedToday} today"
+                else "Nobody waiting",
+                color = CairnColors.danger,
+                contentColor = Color.White,
+                onClick = onMissed,
+                modifier = Modifier.weight(1f)
+            )
+            SmartGroupCard(
+                icon = Icons.Filled.Star,
+                count = state.favorites.size.toString(),
+                label = "Favorites",
+                subtitle = state.favorites.firstOrNull()?.displayName ?: "Star your people",
+                color = CairnColors.amber,
+                contentColor = Color.Black,
+                onClick = onFavorites,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SmartGroupCard(
+    icon: ImageVector,
+    count: String,
+    label: String,
+    subtitle: String,
+    color: Color,
+    contentColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val interaction = remember { MutableInteractionSource() }
+    Surface(
+        color = color,
+        shape = RoundedCornerShape(28.dp),
+        modifier = modifier.pressScale(interaction)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+    ) {
+        Column(Modifier.padding(18.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(icon, contentDescription = null, tint = contentColor, modifier = Modifier.size(24.dp))
+                Spacer(Modifier.weight(1f))
+                Text(count, style = MaterialTheme.typography.headlineMedium, color = contentColor)
+            }
+            Spacer(Modifier.height(14.dp))
+            Text(label, style = MaterialTheme.typography.titleLarge, color = contentColor)
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = contentColor.copy(alpha = 0.78f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+private data class QuickTile(
+    val label: String,
+    val icon: ImageVector,
+    val color: Color,
+    val contentColor: Color,
+    val onClick: () -> Unit
+)
+
+@Composable
+private fun QuickTiles(
+    onOpenContacts: () -> Unit,
+    onOpenTimeline: () -> Unit,
+    onOpenDashboard: () -> Unit,
+    onOpenTags: () -> Unit,
+    onOpenArchive: () -> Unit,
+    onOpenBackup: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    val tiles = listOf(
+        QuickTile("Contacts", Icons.Filled.People, CairnColors.green, Color.Black, onOpenContacts),
+        QuickTile("History", Icons.Filled.History, CairnColors.blue, Color.White, onOpenTimeline),
+        QuickTile("Stats", Icons.Filled.BarChart, CairnColors.pink, Color.White, onOpenDashboard),
+        QuickTile("Groups", Icons.Filled.Label, CairnColors.purple, Color.White, onOpenTags),
+        QuickTile("Archive", Icons.Filled.Archive, CairnColors.amber, Color.Black, onOpenArchive),
+        QuickTile(
+            "Backup", Icons.Filled.Backup, MaterialTheme.colorScheme.surfaceVariant,
+            MaterialTheme.colorScheme.onSurface, onOpenBackup
+        ),
+        QuickTile(
+            "Settings", Icons.Filled.Settings, MaterialTheme.colorScheme.surfaceVariant,
+            MaterialTheme.colorScheme.onSurface, onOpenSettings
+        )
+    )
+    Column {
+        SectionRow("Jump in")
+        Spacer(Modifier.height(14.dp))
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(tiles, key = { it.label }) { tile ->
+                val interaction = remember { MutableInteractionSource() }
+                Surface(
+                    color = tile.color,
+                    shape = RoundedCornerShape(28.dp),
+                    modifier = Modifier.size(width = 104.dp, height = 104.dp)
+                        .pressScale(interaction)
+                        .clickable(
+                            interactionSource = interaction,
+                            indication = null,
+                            onClick = tile.onClick
+                        )
+                ) {
+                    Column(
+                        Modifier.fillMaxSize().padding(16.dp),
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Icon(
+                            tile.icon,
+                            contentDescription = tile.label,
+                            tint = tile.contentColor,
+                            modifier = Modifier.size(30.dp)
+                        )
+                        Text(
+                            tile.label,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = tile.contentColor
+                        )
+                    }
                 }
             }
         }
     }
 }
 
-@Composable
-private fun EmptyArchiveState() {
-    Surface(
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surface,
-        border = androidx.compose.foundation.BorderStroke(1.dp, CairnColors.hairline),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(Modifier.padding(20.dp)) {
-            Text(
-                "No calls archived yet",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                "Grant contacts and call-log permissions in Settings, or wait " +
-                    "for the next sync — new calls will appear here as they're " +
-                    "archived.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
+private fun cappedCount(size: Int): String =
+    if (size >= HomeViewModel.SMART_GROUP_CAP) "${HomeViewModel.SMART_GROUP_CAP}+"
+    else size.toString()
+
+private fun formatCount(value: Long): String =
+    NumberFormat.getIntegerInstance(Locale.getDefault()).format(value)

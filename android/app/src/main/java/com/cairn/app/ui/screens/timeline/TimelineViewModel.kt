@@ -4,14 +4,29 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
+import androidx.paging.insertSeparators
+import androidx.paging.map
+import com.cairn.app.data.local.dao.CallSummary
 import com.cairn.app.data.local.entity.CallLogEntity
+import com.cairn.app.data.local.entity.CallType
 import com.cairn.app.data.repository.CallLogRepository
+import com.cairn.app.domain.PhoneGrouping
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import javax.inject.Inject
 
 enum class TimelineGranularity { DAY, WEEK, MONTH, YEAR, ALL }
@@ -21,6 +36,19 @@ data class TimelineUiState(
     val selectedYear: String? = null,
     val granularity: TimelineGranularity = TimelineGranularity.ALL
 )
+
+/** One row of the grouped history list: a day header or a call. */
+sealed interface HistoryItem {
+    val key: String
+
+    data class Header(val label: String, val dateKey: String) : HistoryItem {
+        override val key: String get() = "header-$dateKey"
+    }
+
+    data class Call(val summary: CallSummary) : HistoryItem {
+        override val key: String get() = "call-${summary.id}"
+    }
+}
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
@@ -33,12 +61,65 @@ class TimelineViewModel @Inject constructor(
 
     private val _rangeSelection = MutableStateFlow<Pair<LocalDate, LocalDate>?>(null)
 
+    /**
+     * Legacy entity feed. Home's "recent activity" collects this, so it stays
+     * exactly as it was (range selection included).
+     */
     val calls: Flow<PagingData<CallLogEntity>> = _rangeSelection
         .flatMapLatest { range ->
             if (range == null) callLogRepository.timeline()
             else callLogRepository.forRange(range.first, range.second)
         }
         .cachedIn(viewModelScope)
+
+    // ---- 1.1 history: type-filtered summaries with day separators ----
+
+    private val _typeFilter = MutableStateFlow<CallType?>(null)
+    val typeFilter: StateFlow<CallType?> = _typeFilter.asStateFlow()
+
+    fun setTypeFilter(type: CallType?) {
+        _typeFilter.value = type
+    }
+
+    val history: Flow<PagingData<HistoryItem>> = _typeFilter
+        .flatMapLatest { type -> callLogRepository.historySummaries(type) }
+        .map { pagingData ->
+            val today = LocalDate.now()
+            val zone = ZoneId.systemDefault()
+            // insertSeparators needs the separator type to be a supertype of
+            // the item type, so wrap summaries first, then add day headers.
+            pagingData
+                .map { HistoryItem.Call(it) }
+                .insertSeparators<HistoryItem.Call, HistoryItem> { before, after ->
+                    when {
+                        after == null -> null
+                        before == null -> headerFor(after.summary, today, zone)
+                        PhoneGrouping.historyHeader(before.summary.timestampEpoch, today, zone) !=
+                            PhoneGrouping.historyHeader(after.summary.timestampEpoch, today, zone) ->
+                            headerFor(after.summary, today, zone)
+                        else -> null
+                    }
+                }
+        }
+        .cachedIn(viewModelScope)
+
+    private fun headerFor(summary: CallSummary, today: LocalDate, zone: ZoneId): HistoryItem.Header {
+        val date = Instant.ofEpochMilli(summary.timestampEpoch).atZone(zone).toLocalDate()
+        return HistoryItem.Header(
+            label = PhoneGrouping.historyHeader(summary.timestampEpoch, today, zone),
+            dateKey = date.toString()
+        )
+    }
+
+    /** Missed/rejected calls since local midnight — the header stat. */
+    val missedToday: StateFlow<Int> = callLogRepository.missedCountSince(
+        LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    ).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
+    /** Missed/rejected calls in the last 7 days. */
+    val missedThisWeek: StateFlow<Int> = callLogRepository.missedCountSince(
+        LocalDate.now().minusDays(6).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    ).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
 
     init {
         viewModelScope.launch {
