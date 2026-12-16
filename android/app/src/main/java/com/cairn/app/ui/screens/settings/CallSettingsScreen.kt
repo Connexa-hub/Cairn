@@ -82,7 +82,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import android.Manifest
 import android.app.NotificationManager
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
 import android.os.Build
 import com.cairn.app.BuildConfig
 import com.cairn.app.ui.components.CairnMark
@@ -212,6 +215,39 @@ fun CallSettingsScreen(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
+
+    // Incoming-call alert health: notification permission + channel.
+    // A ringing call with notifications off/blocked is invisible, so
+    // surface it here with a fix instead of failing silently.
+    var incomingAlertsOk by remember { mutableStateOf(true) }
+    fun refreshIncomingAlerts() {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val permissionOk = Build.VERSION.SDK_INT < 33 ||
+            ContextCompat.checkSelfPermission(
+                context, Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+        val channelOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = manager?.getNotificationChannel(
+                com.cairn.app.telephony.CairnInCallService.CHANNEL_INCOMING
+            )
+            channel == null ||
+                channel.importance != NotificationManager.IMPORTANCE_NONE
+        } else {
+            true
+        }
+        incomingAlertsOk = permissionOk &&
+            (manager?.areNotificationsEnabled() ?: true) && channelOk
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) refreshIncomingAlerts()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { refreshIncomingAlerts() }
 
     val wallpaperLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -579,6 +615,40 @@ fun CallSettingsScreen(
                                 "Full-screen incoming calls are allowed."
                             )
                         }
+                    }
+                }
+                SettingsDivider()
+                SettingsNavRow(
+                    icon = Icons.Default.PhoneAndroid,
+                    title = "Incoming call alerts",
+                    subtitle = if (incomingAlertsOk) {
+                        "Banner and notification shade entry are on"
+                    } else {
+                        "Notifications are off or blocked — incoming " +
+                            "calls may not show. Tap to fix"
+                    },
+                    value = if (incomingAlertsOk) "On" else "Off"
+                ) {
+                    when {
+                        incomingAlertsOk -> viewModel.showMessage(
+                            "Incoming call alerts are on."
+                        )
+                        Build.VERSION.SDK_INT >= 33 &&
+                            ContextCompat.checkSelfPermission(
+                                context, Manifest.permission.POST_NOTIFICATIONS
+                            ) != PackageManager.PERMISSION_GRANTED ->
+                            notificationPermissionLauncher.launch(
+                                Manifest.permission.POST_NOTIFICATIONS
+                            )
+                        else -> openSystem(
+                            Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                .putExtra(
+                                    Settings.EXTRA_CHANNEL_ID,
+                                    com.cairn.app.telephony.CairnInCallService
+                                        .CHANNEL_INCOMING
+                                )
+                        )
                     }
                 }
                 SettingsDivider()
