@@ -6,6 +6,8 @@ import androidx.lifecycle.viewModelScope
 import androidx.paging.cachedIn
 import com.cairn.app.data.local.dao.ContactSummary
 import com.cairn.app.data.repository.CallLogRepository
+import com.cairn.app.data.preferences.CairnPreferences
+import com.cairn.app.data.preferences.PreferencesRepository
 import com.cairn.app.data.repository.ContactRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
@@ -21,7 +23,8 @@ import javax.inject.Inject
 class ContactDetailViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     private val contactRepository: ContactRepository,
-    private val callLogRepository: CallLogRepository
+    private val callLogRepository: CallLogRepository,
+    private val preferencesRepository: PreferencesRepository
 ) : ViewModel() {
 
     private val contactId: Long = savedStateHandle.get<Long>("contactId") ?: 0L
@@ -89,6 +92,22 @@ class ContactDetailViewModel @Inject constructor(
                 _status.value = "Couldn't create tag: ${e.message ?: "unknown error"}"
             }
         }
+    }
+
+    val preferences: Flow<CairnPreferences> = preferencesRepository.preferences
+
+    /** Per-contact default calling SIM: slot 0/1, or null = ask/default. */
+    fun setDefaultSim(slot: Int?) = viewModelScope.launch {
+        preferencesRepository.setPerContactSim(contactId, slot)
+    }
+
+    fun setBlocked(number: String, blocked: Boolean) = viewModelScope.launch {
+        val normalized = number.filter { it.isDigit() }.takeLast(15)
+        if (normalized.isEmpty()) return@launch
+        val current = preferencesRepository.current().blockedNumbers
+        preferencesRepository.setBlockedNumbers(
+            if (blocked) current + normalized else current - normalized
+        )
     }
 
     fun clearStatus() {

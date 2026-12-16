@@ -40,11 +40,17 @@ import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.FlashOn
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -77,7 +83,10 @@ import androidx.paging.compose.itemKey
 import com.cairn.app.data.local.entity.AddressEntity
 import com.cairn.app.domain.PhoneGrouping
 import com.cairn.app.telephony.CallActions
+import com.cairn.app.data.preferences.PreferencesRepository
 import com.cairn.app.telephony.rememberCallLauncher
+import com.cairn.app.ui.components.isBlocked
+import com.cairn.app.ui.components.rememberActiveSims
 import com.cairn.app.ui.components.WhatsAppRoundAction
 import com.cairn.app.ui.components.CairnAvatar
 import com.cairn.app.ui.components.CairnCard
@@ -136,6 +145,13 @@ fun ContactDetailScreen(
 
     var noteDraft by remember(contactId) { mutableStateOf("") }
     var showAssignTags by remember { mutableStateOf(false) }
+    var showMenu by remember { mutableStateOf(false) }
+    var showSimPicker by remember { mutableStateOf(false) }
+    val prefs by viewModel.preferences.collectAsStateWithLifecycle(
+        initialValue = com.cairn.app.data.preferences.CairnPreferences()
+    )
+    val sims = rememberActiveSims()
+    val defaultSimSlot = PreferencesRepository.parsePerContactSim(prefs.perContactSim)[contactId]
 
     val primaryNumber = numbers.firstOrNull()?.number?.takeIf { it.isNotBlank() }
 
@@ -170,17 +186,60 @@ fun ContactDetailScreen(
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Top bar: back + share.
+            // Top bar like the reference: back left, edit/share/menu pill right.
             item(key = "topbar") {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     BackPill(onBack)
                     Spacer(Modifier.weight(1f))
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant, shape = CircleShape,
-                        modifier = Modifier.size(44.dp).clickable { shareContact() }
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Filled.Share, contentDescription = "Share contact")
+                    Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = CircleShape) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                        ) {
+                            Box(
+                                Modifier.size(42.dp).clickable { onEditContact(contactId) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Filled.Edit, contentDescription = "Edit contact", modifier = Modifier.size(21.dp))
+                            }
+                            Box(
+                                Modifier.size(42.dp).clickable { shareContact() },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Filled.Share, contentDescription = "Share contact", modifier = Modifier.size(21.dp))
+                            }
+                            Box {
+                                Box(
+                                    Modifier.size(42.dp).clickable { showMenu = true },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Filled.MoreVert, contentDescription = "More options", modifier = Modifier.size(21.dp))
+                                }
+                                DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                                    DropdownMenuItem(
+                                        text = { Text(if (c.isFavorite) "Remove from Favorites" else "Favorites") },
+                                        onClick = { showMenu = false; viewModel.toggleFavorite(c.isFavorite) }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Share") },
+                                        onClick = { showMenu = false; shareContact() }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Groups") },
+                                        onClick = { showMenu = false; showAssignTags = true }
+                                    )
+                                    if (primaryNumber != null) {
+                                        val blocked = isBlocked(primaryNumber, prefs.blockedNumbers)
+                                        DropdownMenuItem(
+                                            text = { Text(if (blocked) "Unblock Contact" else "Block Contact") },
+                                            onClick = {
+                                                showMenu = false
+                                                viewModel.setBlocked(primaryNumber, !blocked)
+                                            }
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -192,22 +251,26 @@ fun ContactDetailScreen(
                     Modifier.fillMaxWidth().padding(top = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    CairnAvatar(name = c.displayName, photoUri = c.photoUri, size = 120.dp)
+                    CairnAvatar(name = c.displayName, photoUri = c.photoUri, size = 96.dp)
                     Spacer(Modifier.height(16.dp))
                     Text(
                         c.displayName,
                         style = MaterialTheme.typography.headlineLarge,
                         textAlign = TextAlign.Center
                     )
-                    if (primaryNumber != null) {
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            primaryNumber,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center
-                        )
-                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        when (defaultSimSlot) {
+                            null -> "Default calling SIM not set >"
+                            else -> "Default calling SIM ${defaultSimSlot + 1} >"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.clip(CircleShape)
+                            .clickable { showSimPicker = true }
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
                     if (c.isFavorite) {
                         Spacer(Modifier.height(12.dp))
                         Surface(color = CairnColors.amber, shape = CircleShape) {
@@ -367,6 +430,77 @@ fun ContactDetailScreen(
                                         )
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Flash Call + WhatsApp rows, like the reference.
+            if (primaryNumber != null) {
+                item(key = "flash-whatsapp") {
+                    CairnCard {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                                .clickable { launchCall(primaryNumber, contactId) }
+                                .padding(vertical = 4.dp)
+                        ) {
+                            Icon(
+                                Icons.Filled.FlashOn, contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(Modifier.width(14.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text("Flash Call", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    if (prefs.flashCall) "Torch blinks on incoming calls"
+                                    else "Enable in Call Settings",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Icon(
+                                Icons.Filled.Call, contentDescription = "Flash call",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        if (prefs.whatsappEnhancement &&
+                            CallActions.isWhatsAppInstalled(context)
+                        ) {
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.background,
+                                modifier = Modifier.padding(vertical = 12.dp)
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                                    .clickable {
+                                        CallActions.openWhatsApp(context, primaryNumber)
+                                    }
+                                    .padding(vertical = 4.dp)
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.Chat, contentDescription = null,
+                                    tint = Color(0xFF25D366),
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Spacer(Modifier.width(14.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text("WhatsApp", style = MaterialTheme.typography.titleMedium)
+                                    Text(
+                                        primaryNumber,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Text(
+                                    ">",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
                     }
@@ -568,7 +702,7 @@ fun ContactDetailScreen(
             // Recent calls.
             item(key = "calls-header") {
                 SectionHeader(
-                    "Recent calls",
+                    "Call log",
                     trailing = summary?.callCount?.takeIf { it > 0 }?.toString()
                 )
             }
@@ -612,6 +746,61 @@ fun ContactDetailScreen(
             }
             item(key = "bottom") { Spacer(Modifier.height(24.dp)) }
         }
+    }
+
+    if (showSimPicker) {
+        AlertDialog(
+            onDismissRequest = { showSimPicker = false },
+            shape = RoundedCornerShape(28.dp),
+            title = { Text("Default calling SIM") },
+            text = {
+                Column {
+                    Text(
+                        "Which SIM should Cairn use when you call this contact?",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    listOf<Pair<String, Int?>>("Ask every time" to null).plus(
+                        sims.map { it.label to it.slot }
+                    ).forEach { (label, slot) ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable {
+                                    viewModel.setDefaultSim(slot)
+                                    showSimPicker = false
+                                }
+                                .padding(horizontal = 8.dp, vertical = 12.dp)
+                        ) {
+                            Icon(
+                                Icons.Filled.Phone, contentDescription = null,
+                                tint = if (slot == defaultSimSlot) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(Modifier.width(14.dp))
+                            Text(
+                                label,
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = if (slot == defaultSimSlot) {
+                                    FontWeight.Bold
+                                } else {
+                                    FontWeight.Normal
+                                }
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSimPicker = false }) { Text("Close") }
+            }
+        )
     }
 
     if (showAssignTags) {

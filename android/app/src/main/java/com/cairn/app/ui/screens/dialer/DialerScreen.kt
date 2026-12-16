@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Backspace
@@ -55,10 +56,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
@@ -74,16 +73,17 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.cairn.app.telephony.CallActions
 import com.cairn.app.telephony.rememberCallLauncher
-import com.cairn.app.ui.components.CairnKeypad
-import com.cairn.app.ui.components.SimCallPillRow
+import com.cairn.app.ui.components.CombinedSimCallPill
+import com.cairn.app.ui.components.PlainKeypad
 import com.cairn.app.ui.components.CairnAvatar
 import com.cairn.app.ui.components.PillButton
 import com.cairn.app.ui.components.pressScale
 import com.cairn.app.ui.theme.CairnColors
 
 /**
- * The Cairn dialer: huge number, live T9 contact matching, big circular
- * keypad, one confident green call pill. Works whether or not Cairn is the
+ * The Cairn dialer: typed number, live T9 contact matching (tap a match to
+ * call, long-press to fill), plain reference keypad, one combined green
+ * SIM1|SIM2 pill. Works whether or not Cairn is the
  * default phone app (banner offers the role; calls fall back gracefully).
  */
 @Composable
@@ -180,7 +180,7 @@ fun DialerScreen(
             .navigationBarsPadding()
             .padding(horizontal = 20.dp)
     ) {
-        // Header: back pill, title, add-contact.
+        // Header: back pill, small title.
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth().padding(top = 10.dp)
@@ -197,19 +197,10 @@ fun DialerScreen(
             Spacer(Modifier.width(14.dp))
             Text(
                 "Dialer",
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.ExtraBold,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f)
             )
-            if (number.isNotBlank()) {
-                IconButton(onClick = { onAddContact(number) }) {
-                    Icon(
-                        Icons.Filled.PersonAdd,
-                        contentDescription = "Add $number as a contact",
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                }
-            }
         }
 
         AnimatedVisibility(
@@ -360,55 +351,108 @@ fun DialerScreen(
             }
         }
 
-        // Huge number display: auto-shrinks as it grows. Long-press pastes,
-        // tap copies.
+        // Number display: blank when empty (no placeholder clutter),
+        // auto-shrinks as it grows. Small add/message icons sit beside it
+        // when a number is entered; backspace on the right (long-press
+        // clears). Long-press the number to paste, tap to copy.
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(64.dp)
-                .clip(CircleShape)
-                .combinedClickable(
-                    onClick = {
-                        if (number.isNotBlank()) clipboard.setText(AnnotatedString(number))
-                    },
-                    onLongClick = {
-                        clipboard.getText()?.text?.let { sanitizeNumber(it) }
-                            ?.takeIf { it.isNotEmpty() }
-                            ?.let { number = it }
-                    }
-                ),
+                .height(60.dp),
             contentAlignment = Alignment.Center
         ) {
-            if (number.isEmpty()) {
-                Text(
-                    "Enter number",
-                    fontSize = 30.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
-                )
-            } else {
-                Text(
-                    number,
-                    fontSize = when {
-                        number.length <= 10 -> 44.sp
-                        number.length <= 13 -> 37.sp
-                        number.length <= 16 -> 31.sp
-                        number.length <= 20 -> 26.sp
-                        else -> 21.sp
-                    },
-                    fontWeight = FontWeight.ExtraBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(horizontal = 12.dp)
-                )
+            if (number.isNotBlank()) {
+                Row(
+                    Modifier.align(Alignment.CenterStart),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        Modifier.size(40.dp).clip(CircleShape)
+                            .clickable { onAddContact(number) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Filled.PersonAdd,
+                            contentDescription = "Add $number as a contact",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Box(
+                        Modifier.size(40.dp).clip(CircleShape)
+                            .clickable { CallActions.sendMessage(context, number) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Filled.ChatBubble,
+                            contentDescription = "Message $number",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+                }
+            }
+            Text(
+                number,
+                fontSize = when {
+                    number.length <= 10 -> 36.sp
+                    number.length <= 13 -> 30.sp
+                    number.length <= 16 -> 25.sp
+                    number.length <= 20 -> 21.sp
+                    else -> 18.sp
+                },
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 92.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .combinedClickable(
+                        onClick = {
+                            if (number.isNotBlank()) {
+                                clipboard.setText(AnnotatedString(number))
+                            }
+                        },
+                        onLongClick = {
+                            clipboard.getText()?.text?.let { sanitizeNumber(it) }
+                                ?.takeIf { it.isNotEmpty() }
+                                ?.let { number = it }
+                        }
+                    )
+            )
+            if (number.isNotEmpty()) {
+                Box(
+                    Modifier.align(Alignment.CenterEnd).size(44.dp).clip(CircleShape)
+                        .combinedClickable(
+                            onClick = {
+                                haptics.performHapticFeedback(
+                                    HapticFeedbackType.TextHandleMove
+                                )
+                                number = number.dropLast(1)
+                            },
+                            onLongClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                number = ""
+                            }
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.Backspace,
+                        contentDescription = "Delete digit. Long-press to clear.",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
             }
         }
 
         Spacer(Modifier.height(8.dp))
 
-        CairnKeypad(
-            keySize = if (LocalConfiguration.current.screenHeightDp < 720) 64.dp else 76.dp,
+        PlainKeypad(
+            keyHeight = 62.dp,
             onKey = { key ->
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 if (number.length < 32) number += key
@@ -421,67 +465,16 @@ fun DialerScreen(
 
         Spacer(Modifier.height(16.dp))
 
-        // Message · SIM call pill + WhatsApp · backspace (long-press clears).
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(bottom = 18.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Box(Modifier.size(64.dp), contentAlignment = Alignment.Center) {
-                if (number.isNotBlank()) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        shape = CircleShape,
-                        modifier = Modifier.size(56.dp).clickable {
-                            CallActions.sendMessage(context, number)
-                        }
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                Icons.Filled.ChatBubble,
-                                contentDescription = "Message $number"
-                            )
-                        }
-                    }
+        // One combined green SIM1|SIM2 pill + WhatsApp circle, like the
+        // reference. Message/backspace live beside the number above.
+        Box(Modifier.fillMaxWidth().padding(bottom = 18.dp)) {
+            CombinedSimCallPill(
+                number = number,
+                onCall = { simSlot ->
+                    if (simSlot == null) placeCall(number)
+                    else CallActions.placeCall(context, number, simSlot)
                 }
-            }
-
-            // Green SIM 1 / SIM 2 pill (single Call pill on one SIM) + WhatsApp.
-            Box(Modifier.weight(1f).padding(horizontal = 8.dp)) {
-                SimCallPillRow(
-                    number = number,
-                    onCall = { simSlot ->
-                        if (simSlot == null) placeCall(number)
-                        else CallActions.placeCall(context, number, simSlot)
-                    }
-                )
-            }
-
-            Box(Modifier.size(64.dp), contentAlignment = Alignment.Center) {
-                if (number.isNotEmpty()) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        shape = CircleShape,
-                        modifier = Modifier.size(56.dp).combinedClickable(
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                number = number.dropLast(1)
-                            },
-                            onLongClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                number = ""
-                            }
-                        )
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.Backspace,
-                                contentDescription = "Delete digit. Long-press to clear."
-                            )
-                        }
-                    }
-                }
-            }
+            )
         }
     }
 }
@@ -499,7 +492,12 @@ private fun DialerMatchRow(
         modifier = Modifier
             .fillMaxWidth()
             .pressScale(interaction)
-            .clickable(interactionSource = interaction, indication = null, onClick = onFill)
+            .combinedClickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = onCall,
+                onLongClick = onFill
+            )
             .padding(horizontal = 4.dp, vertical = 8.dp)
     ) {
         CairnAvatar(name = entry.name, photoUri = entry.photoUri, size = 56.dp)
@@ -538,20 +536,12 @@ private fun DialerMatchRow(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        Surface(
-            color = CairnColors.green,
-            shape = CircleShape,
-            modifier = Modifier.size(46.dp).clickable(onClick = onCall)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    Icons.Filled.Call,
-                    contentDescription = "Call ${entry.name}",
-                    tint = Color.Black,
-                    modifier = Modifier.size(21.dp)
-                )
-            }
-        }
+        Icon(
+            Icons.Filled.Call,
+            contentDescription = "Call ${entry.name}",
+            tint = CairnColors.green,
+            modifier = Modifier.size(20.dp)
+        )
     }
 }
 

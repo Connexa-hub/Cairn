@@ -1,7 +1,14 @@
 package com.cairn.app.ui.screens.timeline
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -17,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -35,11 +43,10 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -78,8 +85,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.LoadState
@@ -87,19 +97,15 @@ import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
 import com.cairn.app.data.local.dao.CallSummary
 import com.cairn.app.data.local.entity.CallType
-import com.cairn.app.domain.PhoneGrouping
 import com.cairn.app.telephony.CallActions
 import com.cairn.app.telephony.rememberCallLauncher
 import com.cairn.app.ui.components.CairnAvatar
-import com.cairn.app.ui.components.CairnKeypad
+import com.cairn.app.ui.components.CombinedSimCallPill
 import com.cairn.app.ui.components.EmptyState
-import com.cairn.app.ui.components.MiniBadge
-import com.cairn.app.ui.components.PillTabs
+import com.cairn.app.ui.components.PlainKeypad
 import com.cairn.app.ui.components.RecentsSwipe
 import com.cairn.app.ui.components.SearchSettingsPill
-import com.cairn.app.ui.components.SimCallPillRow
 import com.cairn.app.ui.components.SwipeAction
-import com.cairn.app.ui.components.callTypeColor
 import com.cairn.app.ui.components.callTypeIcon
 import com.cairn.app.ui.components.callTypeLabel
 import com.cairn.app.ui.components.isBlocked
@@ -110,19 +116,27 @@ import com.cairn.app.ui.components.rememberPrefsViewModel
 import com.cairn.app.ui.screens.dialer.DialerViewModel
 import com.cairn.app.ui.screens.dialer.rankDialerMatches
 import com.cairn.app.ui.theme.CairnColors
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /**
- * Recents, like the stock dialer screenshots but Cairn: greeting header
- * (tap for Home), Search+Settings pill, All | Missed Calls pill tabs,
- * day-grouped rows with SIM/label badges, swipe actions, a long-press
- * options sheet, and a pull-up dialpad sheet with SIM 1 / SIM 2 + WhatsApp.
+ * Recents, pixel-faithful to the stock reference: small left title with a
+ * tasteful greeting above it (tap for Home), Search+Settings pill top-right,
+ * centered All | Missed Calls text tabs with a sliding accent underline,
+ * spacious avatar-less rows (call-type arrow, name, SIM badge + label, date,
+ * circled-i), and a dialpad sheet that slides up over the lower part of the
+ * list with no scrim — toggled from the NavHost bottom-right button.
  *
- * Gestures: tap a row to call back (SIM picker when dual-SIM), info button
- * opens call detail, swipe right calls, swipe left deletes (undo), long
- * press opens every other action.
+ * Gestures: tap a row to call back (SIM picker when dual-SIM), info opens
+ * call detail, swipe right calls, swipe left deletes (undo), long press
+ * opens every other action.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -152,11 +166,12 @@ fun TimelineScreen(
 
     var sheetCall by remember { mutableStateOf<CallSummary?>(null) }
     var groupPickCall by remember { mutableStateOf<CallSummary?>(null) }
+    // NavHost owns the toggle button; sync both ways so tapping it again
+    // slides the sheet back down.
     var showDialpad by rememberSaveable { mutableStateOf(false) }
+    var dialpadNumber by rememberSaveable { mutableStateOf("") }
 
-    LaunchedEffect(dialpadVisible) {
-        if (dialpadVisible) showDialpad = true
-    }
+    LaunchedEffect(dialpadVisible) { showDialpad = dialpadVisible }
     fun setDialpad(visible: Boolean) {
         showDialpad = visible
         onDialpadVisibleChange(visible)
@@ -180,19 +195,22 @@ fun TimelineScreen(
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.statusBars,
-        snackbarHost = { SnackbarHost(snackbar) }
+        snackbarHost = {
+            SnackbarHost(snackbar, modifier = Modifier.padding(bottom = 100.dp))
+        }
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
-            Column(Modifier.fillMaxSize().padding(top = 16.dp)) {
-                // Greeting + title + Search/Settings pill.
+            Column(Modifier.fillMaxSize()) {
+                // Greeting + small title left, Search/Settings pill right.
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-                    verticalAlignment = Alignment.Top
+                    Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(
                         Modifier.weight(1f)
-                            .clip(RoundedCornerShape(16.dp))
+                            .clip(RoundedCornerShape(12.dp))
                             .clickable(onClick = onOpenHome)
+                            .padding(vertical = 2.dp)
                     ) {
                         val greeting = when (LocalTime.now().hour) {
                             in 5..11 -> "Good morning"
@@ -201,16 +219,16 @@ fun TimelineScreen(
                             else -> "Hello"
                         }
                         Text(
-                            "$greeting · Cairn".uppercase(Locale.ROOT),
+                            greeting,
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.ExtraBold
+                            fontWeight = FontWeight.SemiBold
                         )
-                        Text("Recents", style = MaterialTheme.typography.displayMedium)
                         Text(
-                            "Every call, kept forever. Tap the greeting for Home.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            "Recents",
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
                     SearchSettingsPill(
@@ -220,26 +238,30 @@ fun TimelineScreen(
                     )
                 }
 
-                Spacer(Modifier.height(16.dp))
-                PillTabs(
-                    tabs = listOf("All", "Missed Calls"),
+                Spacer(Modifier.height(10.dp))
+                RecentsTabs(
                     selectedIndex = if (typeFilter == CallType.MISSED) 1 else 0,
                     onSelect = {
                         viewModel.setTypeFilter(if (it == 1) CallType.MISSED else null)
-                    },
-                    modifier = Modifier.padding(horizontal = 20.dp)
+                    }
                 )
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(6.dp))
 
                 val refresh = history.loadState.refresh
                 when {
                     refresh is LoadState.Loading && history.itemCount == 0 -> {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Box(
+                            Modifier.fillMaxSize().padding(bottom = 100.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
                             CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                         }
                     }
                     refresh is LoadState.Error && history.itemCount == 0 -> {
-                        LazyColumn(Modifier.fillMaxSize()) {
+                        LazyColumn(
+                            Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(bottom = 100.dp)
+                        ) {
                             item {
                                 EmptyState(
                                     icon = Icons.Filled.History,
@@ -253,7 +275,10 @@ fun TimelineScreen(
                         }
                     }
                     history.itemCount == 0 -> {
-                        LazyColumn(Modifier.fillMaxSize()) {
+                        LazyColumn(
+                            Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(bottom = 100.dp)
+                        ) {
                             item {
                                 EmptyState(
                                     icon = if (typeFilter == CallType.MISSED) {
@@ -269,7 +294,7 @@ fun TimelineScreen(
                                     message = if (typeFilter == CallType.MISSED) {
                                         "You're all caught up."
                                     } else {
-                                        "Your archived call history will appear here, grouped by day."
+                                        "Your archived call history will appear here."
                                     },
                                     actionLabel = if (typeFilter != null) "Show all calls" else "Open dialpad",
                                     onAction = if (typeFilter != null) {
@@ -284,7 +309,9 @@ fun TimelineScreen(
                     else -> {
                         LazyColumn(
                             Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp)
+                            // Bottom padding keeps the last row clear of the
+                            // NavHost pill + toggle overlay.
+                            contentPadding = PaddingValues(top = 2.dp, bottom = 100.dp)
                         ) {
                             items(
                                 count = history.itemCount,
@@ -297,7 +324,9 @@ fun TimelineScreen(
                                 }
                             ) { index ->
                                 when (val item = history[index]) {
-                                    is HistoryItem.Header -> DayHeader(item.label)
+                                    // Reference has no day headers; keep the
+                                    // paging item but render nothing.
+                                    is HistoryItem.Header -> Box(Modifier.height(0.dp))
                                     is HistoryItem.Call -> {
                                         val call = item.summary
                                         RecentRow(
@@ -318,11 +347,12 @@ fun TimelineScreen(
                                         )
                                     }
                                     null -> Box(
-                                        Modifier.fillMaxWidth().height(76.dp),
+                                        Modifier.fillMaxWidth().height(68.dp)
+                                            .padding(horizontal = 20.dp),
                                         contentAlignment = Alignment.CenterStart
                                     ) {
                                         Box(
-                                            Modifier.size(58.dp).background(
+                                            Modifier.width(160.dp).height(16.dp).background(
                                                 MaterialTheme.colorScheme.surfaceVariant,
                                                 CircleShape
                                             )
@@ -354,54 +384,68 @@ fun TimelineScreen(
                                     )
                                 }
                             }
-                            item(key = "bottom-spacer") { Spacer(Modifier.height(72.dp)) }
                         }
                     }
                 }
             }
 
-            // Pull-up dialpad affordance: drag handle above the bottom pill.
-            var dragTotal by remember { mutableFloatStateOf(0f) }
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                shape = CircleShape,
-                shadowElevation = 8.dp,
+            // ---- Dialpad sheet: slides up over the list, no scrim, list
+            // stays visible (and scrollable) above it. Bottom padding
+            // leaves the NavHost pill + toggle visible below the sheet.
+            var dragOffset by remember { mutableFloatStateOf(0f) }
+            LaunchedEffect(showDialpad) {
+                if (!showDialpad) {
+                    delay(340)
+                    dragOffset = 0f
+                }
+            }
+            AnimatedVisibility(
+                visible = showDialpad,
+                enter = slideInVertically(
+                    animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing)
+                ) { fullHeight -> fullHeight },
+                exit = slideOutVertically(
+                    animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
+                ) { fullHeight -> fullHeight },
                 modifier = Modifier.align(Alignment.BottomCenter)
-                    .padding(bottom = 10.dp)
-                    .pointerInput(Unit) {
-                        detectVerticalDragGestures(
-                            onDragStart = { dragTotal = 0f },
-                            onDragEnd = { if (dragTotal < -40f) setDialpad(true) },
-                            onVerticalDrag = { change, amount ->
-                                dragTotal += amount
-                                change.consume()
-                            }
-                        )
-                    }
-                    .clickable { setDialpad(true) }
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(24.dp),
+                    shadowElevation = 12.dp,
+                    modifier = Modifier.fillMaxWidth()
+                        .padding(start = 8.dp, end = 8.dp, bottom = 92.dp)
+                        .offset { IntOffset(0, dragOffset.roundToInt()) }
                 ) {
-                    Icon(
-                        Icons.Filled.KeyboardArrowUp,
-                        contentDescription = "Pull up dialpad",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        "Dialpad",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold
+                    DialpadSheetContent(
+                        number = dialpadNumber,
+                        onNumberChange = { dialpadNumber = it },
+                        onDrag = { amount ->
+                            dragOffset = (dragOffset + amount).coerceAtLeast(0f)
+                        },
+                        onDragEnd = {
+                            if (dragOffset > 90f) setDialpad(false) else dragOffset = 0f
+                        },
+                        onCall = { number, simSlot ->
+                            setDialpad(false)
+                            if (simSlot == null) launchCall(number, null)
+                            else CallActions.placeCall(context, number, simSlot)
+                        },
+                        onCallContact = { number, contactId ->
+                            setDialpad(false)
+                            launchCall(number, contactId)
+                        },
+                        onAddContact = { number ->
+                            setDialpad(false)
+                            onAddContact(number)
+                        }
                     )
                 }
             }
         }
     }
 
-    // ---- Long-press options sheet ----
+    // ---- Long-press options sheet (reference order first, Cairn extras after) ----
     sheetCall?.let { call ->
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
@@ -432,17 +476,27 @@ fun TimelineScreen(
                 Spacer(Modifier.height(14.dp))
 
                 fun dismiss() { sheetCall = null }
-                if (sims.size >= 2) {
-                    sims.take(2).forEach { sim ->
-                        SheetOption(Icons.Filled.Call, "Call with ${sim.label}") {
-                            dismiss()
-                            CallActions.placeCall(context, call.rawNumber, sim.slot)
-                        }
-                    }
-                } else {
-                    SheetOption(Icons.Filled.Call, "Call") {
-                        dismiss()
-                        launchCall(call.rawNumber, call.contactId)
+                SheetOption(Icons.Filled.ChatBubble, "Send SMS") {
+                    dismiss()
+                    CallActions.sendMessage(context, call.rawNumber)
+                }
+                SheetOption(Icons.Filled.ContentCopy, "Copy Number") {
+                    dismiss()
+                    clipboard.setText(AnnotatedString(call.rawNumber))
+                    scope.launch { snackbar.showSnackbar("Number copied") }
+                }
+                val blocked = isBlocked(call.rawNumber, prefs.blockedNumbers)
+                SheetOption(
+                    Icons.Filled.Block,
+                    if (blocked) "Unblock Number" else "Block Number",
+                    danger = !blocked
+                ) {
+                    dismiss()
+                    prefsViewModel.setBlocked(call.rawNumber, !blocked)
+                    scope.launch {
+                        snackbar.showSnackbar(
+                            if (blocked) "Number unblocked" else "Number blocked"
+                        )
                     }
                 }
                 val whatsappInstalled = remember(context) {
@@ -454,10 +508,11 @@ fun TimelineScreen(
                         CallActions.openWhatsApp(context, call.rawNumber)
                     }
                 }
-                SheetOption(Icons.Filled.ChatBubble, "Message") {
+                SheetOption(Icons.Filled.Delete, "Delete", danger = true) {
                     dismiss()
-                    CallActions.sendMessage(context, call.rawNumber)
+                    deleteWithUndo(call)
                 }
+                // Cairn extras.
                 call.contactId?.let { contactId ->
                     SheetOption(Icons.Filled.Person, "View contact") {
                         dismiss()
@@ -481,28 +536,18 @@ fun TimelineScreen(
                         onAddContact(call.rawNumber)
                     }
                 }
-                SheetOption(Icons.Filled.ContentCopy, "Copy number") {
-                    dismiss()
-                    clipboard.setText(AnnotatedString(call.rawNumber))
-                    scope.launch { snackbar.showSnackbar("Number copied") }
-                }
-                val blocked = isBlocked(call.rawNumber, prefs.blockedNumbers)
-                SheetOption(
-                    Icons.Filled.Block,
-                    if (blocked) "Unblock number" else "Block number",
-                    danger = !blocked
-                ) {
-                    dismiss()
-                    prefsViewModel.setBlocked(call.rawNumber, !blocked)
-                    scope.launch {
-                        snackbar.showSnackbar(
-                            if (blocked) "Number unblocked" else "Number blocked"
-                        )
+                if (sims.size >= 2) {
+                    sims.take(2).forEach { sim ->
+                        SheetOption(Icons.Filled.Call, "Call with ${sim.label}") {
+                            dismiss()
+                            CallActions.placeCall(context, call.rawNumber, sim.slot)
+                        }
                     }
-                }
-                SheetOption(Icons.Filled.Delete, "Delete from history", danger = true) {
-                    dismiss()
-                    deleteWithUndo(call)
+                } else {
+                    SheetOption(Icons.Filled.Call, "Call") {
+                        dismiss()
+                        launchCall(call.rawNumber, call.contactId)
+                    }
                 }
             }
         }
@@ -544,28 +589,54 @@ fun TimelineScreen(
             }
         }
     }
+}
 
-    // ---- Pull-up dialpad sheet ----
-    if (showDialpad) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = { setDialpad(false) },
-            sheetState = sheetState
-        ) {
-            DialpadSheetContent(
-                onCall = { number, simSlot ->
-                    setDialpad(false)
-                    if (simSlot == null) launchCall(number, null)
-                    else CallActions.placeCall(context, number, simSlot)
-                },
-                onCallContact = { number, contactId ->
-                    setDialpad(false)
-                    launchCall(number, contactId)
-                },
-                onAddContact = { number ->
-                    setDialpad(false)
-                    onAddContact(number)
+/**
+ * Centered All | Missed Calls text tabs like the reference: generous
+ * spacing, active label bright, inactive dimmed, and a short accent
+ * underline bar that slides between them. No pill backgrounds.
+ */
+@Composable
+private fun RecentsTabs(selectedIndex: Int, onSelect: (Int) -> Unit) {
+    val tabs = listOf("All", "Missed Calls")
+    val tabWidth = 132.dp
+    val indicatorWidth = 56.dp
+    val indicatorOffset by animateDpAsState(
+        targetValue = tabWidth * selectedIndex + (tabWidth - indicatorWidth) / 2,
+        animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+        label = "recentsTabIndicator"
+    )
+    Column(
+        Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Row {
+            tabs.forEachIndexed { index, label ->
+                val selected = index == selectedIndex
+                Box(
+                    Modifier.width(tabWidth)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onSelect(index) }
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        label,
+                        fontSize = 16.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (selected) MaterialTheme.colorScheme.onSurface
+                        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        textAlign = TextAlign.Center
+                    )
                 }
+            }
+        }
+        Box(Modifier.width(tabWidth * tabs.size).height(3.dp)) {
+            Box(
+                Modifier.offset(x = indicatorOffset)
+                    .width(indicatorWidth)
+                    .height(3.dp)
+                    .background(MaterialTheme.colorScheme.primary, CircleShape)
             )
         }
     }
@@ -618,7 +689,6 @@ private fun RecentRow(
             )
             Box(
                 Modifier.fillMaxSize()
-                    .clip(RoundedCornerShape(24.dp))
                     .background(
                         when (direction) {
                             SwipeToDismissBoxValue.StartToEnd -> CairnColors.green
@@ -654,6 +724,7 @@ private fun RecentRow(
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth()
+                .heightIn(min = 68.dp)
                 .background(MaterialTheme.colorScheme.background)
                 .pressScale(interaction)
                 .combinedClickable(
@@ -662,95 +733,107 @@ private fun RecentRow(
                     onClick = onCall,
                     onLongClick = onLongPress
                 )
-                .padding(horizontal = 4.dp, vertical = 9.dp)
+                .padding(start = 20.dp, end = 8.dp, top = 10.dp, bottom = 10.dp)
         ) {
-            CairnAvatar(call.displayName, call.photoUri, size = 58.dp)
+            Icon(
+                callTypeIcon(call.callType),
+                contentDescription = callTypeLabel(call.callType),
+                tint = when {
+                    missed || call.callType == CallType.BLOCKED -> CairnColors.danger
+                    call.callType == CallType.UNKNOWN ->
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    else -> MaterialTheme.colorScheme.primary
+                },
+                modifier = Modifier.size(18.dp)
+            )
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text(
                     call.displayName,
-                    style = MaterialTheme.typography.titleMedium,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium,
                     color = if (missed) CairnColors.danger
                     else MaterialTheme.colorScheme.onSurface,
                     maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
+                Spacer(Modifier.height(3.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Icon(
-                        callTypeIcon(call.callType),
-                        contentDescription = callTypeLabel(call.callType),
-                        tint = callTypeColor(call.callType),
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        buildString {
-                            append(callTypeLabel(call.callType))
-                            val duration = PhoneGrouping.formatDuration(call.durationSeconds)
-                            if (duration.isNotEmpty()) append(" · $duration")
-                            if (call.rawNumber.isNotBlank() &&
-                                call.rawNumber != call.displayName
-                            ) {
-                                append(" · ${call.rawNumber}")
-                            }
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                }
-                val badges = buildList {
-                    val sim = call.simLabel?.takeIf { it.isNotBlank() }
-                        ?: call.simSlot?.let { "SIM ${it + 1}" }
-                    if (sim != null) add(sim to true)
-                    call.contactLabel?.takeIf { it.isNotBlank() }?.let {
-                        add(it.replaceFirstChar { ch -> ch.uppercase() } to false)
-                    }
-                    if (blocked) add("Blocked" to false)
-                    if (call.isFavorite) add("Favorite" to false)
-                }
-                if (badges.isNotEmpty()) {
-                    Spacer(Modifier.height(4.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        badges.forEach { (text, emphasized) ->
-                            MiniBadge(text, emphasized = emphasized)
+                    simSlotOf(call)?.let { slot ->
+                        Box(
+                            Modifier.border(
+                                1.dp,
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                RoundedCornerShape(4.dp)
+                            ).padding(horizontal = 4.dp, vertical = 1.dp)
+                        ) {
+                            Text(
+                                "${slot + 1}",
+                                fontSize = 10.sp,
+                                lineHeight = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
-                }
-            }
-            Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    PhoneGrouping.formatCallTime(call.timestampEpoch),
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = if (missed) CairnColors.danger
-                    else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    PhoneGrouping.formatCallDateTime(call.timestampEpoch)
-                        .substringBefore(" ·"),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Spacer(Modifier.width(6.dp))
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                shape = CircleShape,
-                modifier = Modifier.size(42.dp).clickable(onClick = onInfo)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        Icons.Filled.Info,
-                        contentDescription = "Call details for ${call.displayName}",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(21.dp)
+                    Text(
+                        buildString {
+                            append(
+                                call.contactLabel?.takeIf { it.isNotBlank() }
+                                    ?.replaceFirstChar { it.uppercase() }
+                                    ?: "Mobile"
+                            )
+                            if (call.isFavorite) append(" · Favorite")
+                            if (blocked) append(" · Blocked")
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (blocked) CairnColors.danger
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
                 }
             }
+            Text(
+                referenceDateLabel(call.timestampEpoch),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Box(
+                Modifier.size(44.dp).clip(CircleShape).clickable(onClick = onInfo),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Outlined.Info,
+                    contentDescription = "Call details for ${call.displayName}",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
         }
+    }
+}
+
+/** SIM slot from the stored slot, else parsed out of the stored label. */
+private fun simSlotOf(call: CallSummary): Int? =
+    call.simSlot ?: call.simLabel?.let { label ->
+        Regex("""(?i)sim\s*([12])""").find(label)?.groupValues?.get(1)?.toIntOrNull()?.minus(1)
+            ?: label.trim().takeIf { it == "1" || it == "2" }?.toIntOrNull()?.minus(1)
+    }
+
+/** Reference date style: today shows HH:mm, otherwise MM/dd (MM/dd/yy past years). */
+private fun referenceDateLabel(epochMillis: Long): String {
+    val zone = ZoneId.systemDefault()
+    val dateTime = Instant.ofEpochMilli(epochMillis).atZone(zone)
+    val today = LocalDate.now(zone)
+    return when {
+        dateTime.toLocalDate() == today ->
+            dateTime.format(DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT))
+        dateTime.year == today.year ->
+            dateTime.format(DateTimeFormatter.ofPattern("MM/dd", Locale.ROOT))
+        else ->
+            dateTime.format(DateTimeFormatter.ofPattern("MM/dd/yy", Locale.ROOT))
     }
 }
 
@@ -782,9 +865,17 @@ private fun SheetOption(
     }
 }
 
-/** Pull-up dialpad: T9 matches, keypad, SIM 1 / SIM 2 + WhatsApp pill. */
+/**
+ * Dialpad sheet content: drag handle (drag down to dismiss), typed number
+ * with small add/message icons beside it, compact T9 matches (tap calls),
+ * plain keys, and the combined green SIM pill + WhatsApp circle.
+ */
 @Composable
 private fun DialpadSheetContent(
+    number: String,
+    onNumberChange: (String) -> Unit,
+    onDrag: (Float) -> Unit,
+    onDragEnd: () -> Unit,
     onCall: (number: String, simSlot: Int?) -> Unit,
     onCallContact: (number: String, contactId: Long) -> Unit,
     onAddContact: (String) -> Unit,
@@ -793,168 +884,158 @@ private fun DialpadSheetContent(
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     val entries by dialerViewModel.entries.collectAsStateWithLifecycle()
-    var number by rememberSaveable { mutableStateOf("") }
     val matches = remember(entries, number) {
         if (number.count { it.isDigit() } >= 2) {
-            rankDialerMatches(entries, number, limit = 4)
+            rankDialerMatches(entries, number, limit = 3)
         } else {
             emptyList()
         }
+    }
+    val dragModifier = Modifier.pointerInput(Unit) {
+        detectVerticalDragGestures(
+            onDragEnd = onDragEnd,
+            onDragCancel = onDragEnd,
+            onVerticalDrag = { change, amount ->
+                change.consume()
+                onDrag(amount)
+            }
+        )
     }
 
     Column(
         Modifier.fillMaxWidth()
             .padding(horizontal = 20.dp)
-            .padding(bottom = 24.dp)
+            .padding(bottom = 18.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                number.ifEmpty { "Enter number" },
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.ExtraBold,
-                color = if (number.isEmpty()) {
-                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
-                } else {
-                    MaterialTheme.colorScheme.onSurface
-                },
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
+        // Drag handle + number row double as the drag-to-dismiss area.
+        Box(
+            Modifier.fillMaxWidth().then(dragModifier).padding(top = 10.dp, bottom = 2.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                Modifier.width(40.dp).height(4.dp).background(
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                    CircleShape
+                )
             )
+        }
+        Box(Modifier.fillMaxWidth().height(54.dp), contentAlignment = Alignment.Center) {
             if (number.isNotEmpty()) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant, shape = CircleShape,
-                    modifier = Modifier.size(46.dp).combinedClickable(
-                        onClick = { number = number.dropLast(1) },
-                        onLongClick = { number = "" }
-                    )
+                Row(
+                    Modifier.align(Alignment.CenterStart),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
+                    Box(
+                        Modifier.size(40.dp).clip(CircleShape)
+                            .clickable { onAddContact(number) },
+                        contentAlignment = Alignment.Center
+                    ) {
                         Icon(
-                            Icons.AutoMirrored.Filled.Backspace,
-                            contentDescription = "Delete digit. Long-press to clear."
+                            Icons.Filled.PersonAdd,
+                            contentDescription = "Add $number as a contact",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
                         )
                     }
+                    Box(
+                        Modifier.size(40.dp).clip(CircleShape)
+                            .clickable { CallActions.sendMessage(context, number) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Filled.ChatBubble,
+                            contentDescription = "Message $number",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+                }
+            }
+            Text(
+                number,
+                fontSize = when {
+                    number.length <= 10 -> 32.sp
+                    number.length <= 13 -> 27.sp
+                    number.length <= 16 -> 23.sp
+                    else -> 19.sp
+                },
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 92.dp)
+            )
+            if (number.isNotEmpty()) {
+                Box(
+                    Modifier.align(Alignment.CenterEnd).size(44.dp).clip(CircleShape)
+                        .combinedClickable(
+                            onClick = { onNumberChange(number.dropLast(1)) },
+                            onLongClick = { onNumberChange("") }
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.Backspace,
+                        contentDescription = "Delete digit. Long-press to clear.",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(24.dp)
+                    )
                 }
             }
         }
 
         if (matches.isNotEmpty()) {
-            Spacer(Modifier.height(8.dp))
-            Column(Modifier.heightIn(max = 220.dp)) {
+            Column(Modifier.heightIn(max = 150.dp)) {
                 matches.forEach { entry ->
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .clickable { number = entry.number }
-                            .padding(horizontal = 4.dp, vertical = 6.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onCallContact(entry.number, entry.contactId) }
+                            .padding(horizontal = 6.dp, vertical = 7.dp)
                     ) {
-                        CairnAvatar(entry.name, entry.photoUri, size = 46.dp)
-                        Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
                                 entry.name,
-                                style = MaterialTheme.typography.titleMedium,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 entry.number,
-                                style = MaterialTheme.typography.bodyMedium,
+                                style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Surface(
-                            color = CairnColors.green, shape = CircleShape,
-                            modifier = Modifier.size(44.dp).clickable {
-                                onCallContact(entry.number, entry.contactId)
-                            }
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    Icons.Filled.Call,
-                                    contentDescription = "Call ${entry.name}",
-                                    tint = Color.Black,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
+                        Icon(
+                            Icons.Filled.Call,
+                            contentDescription = "Call ${entry.name}",
+                            tint = CairnColors.green,
+                            modifier = Modifier.size(19.dp)
+                        )
                     }
                 }
             }
+            Spacer(Modifier.height(4.dp))
         }
 
-        Spacer(Modifier.height(14.dp))
-        CairnKeypad(
-            keySize = 66.dp,
+        PlainKeypad(
+            keyHeight = 58.dp,
             onKey = { key ->
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                if (number.length < 32) number += key
+                if (number.length < 32) onNumberChange(number + key)
             },
             onZeroLongPress = {
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                if (number.isEmpty()) number = "+"
-                else if (number.length < 32) number += "+"
+                if (number.isEmpty()) onNumberChange("+")
+                else if (number.length < 32) onNumberChange(number + "+")
             }
         )
-        Spacer(Modifier.height(16.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (number.isNotBlank()) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant, shape = CircleShape,
-                    modifier = Modifier.size(58.dp).clickable { onAddContact(number) }
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            Icons.Filled.PersonAdd,
-                            contentDescription = "Add $number as a contact",
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-                Spacer(Modifier.width(10.dp))
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant, shape = CircleShape,
-                    modifier = Modifier.size(58.dp).clickable {
-                        CallActions.sendMessage(context, number)
-                    }
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            Icons.Filled.ChatBubble,
-                            contentDescription = "Message $number"
-                        )
-                    }
-                }
-                Spacer(Modifier.width(10.dp))
-            }
-            Box(Modifier.weight(1f)) {
-                SimCallPillRow(
-                    number = number,
-                    onCall = { simSlot -> onCall(number, simSlot) }
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun DayHeader(label: String) {
-    Row(
-        Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Text(
-            label,
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.ExtraBold,
-            color = if (label == "Today") MaterialTheme.colorScheme.primary
-            else MaterialTheme.colorScheme.onSurface
-        )
-        Box(
-            Modifier.weight(1f).height(2.dp)
-                .background(MaterialTheme.colorScheme.surfaceVariant, CircleShape)
+        Spacer(Modifier.height(12.dp))
+        CombinedSimCallPill(
+            number = number,
+            onCall = { simSlot -> onCall(number, simSlot) }
         )
     }
 }

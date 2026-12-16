@@ -12,7 +12,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -87,7 +89,18 @@ class AppearanceViewModel @Inject constructor(
     fun setDynamicColor(dynamic: Boolean) {
         viewModelScope.launch { preferencesRepository.setDynamicColor(dynamic) }
     }
+
+    fun setStartRoute(route: String) {
+        viewModelScope.launch { preferencesRepository.setStartRoute(route) }
+    }
 }
+
+private val startRoutes = listOf(
+    "recents" to "Recents",
+    "contacts" to "Contacts",
+    "home" to "Home",
+    "dialpad" to "Dialpad"
+)
 
 /** Accent presets: name to ARGB. Black/white are the monochrome pair. */
 private val accentPresets: List<Pair<String, Long>> = listOf(
@@ -121,6 +134,8 @@ fun AppearanceScreen(
     Column(
         Modifier
             .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 20.dp)
     ) {
@@ -246,6 +261,22 @@ fun AppearanceScreen(
                     modifier = Modifier.padding(top = 10.dp)
                 )
             }
+        }
+
+        SettingsSection("Open Cairn to") {
+            val selectedIndex = startRoutes
+                .indexOfFirst { it.first == preferences.startRoute }
+                .coerceAtLeast(0)
+            PillTabs(
+                tabs = startRoutes.map { it.second },
+                selectedIndex = selectedIndex,
+                onSelect = { viewModel.setStartRoute(startRoutes[it].first) },
+                modifier = Modifier.fillMaxWidth()
+            )
+            SettingsNote(
+                "The screen Cairn shows when it opens. Opening Cairn from " +
+                    "a call or widget still goes straight to that screen."
+            )
         }
 
         SettingsSection("Dynamic colour") {

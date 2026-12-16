@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -70,6 +71,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -84,7 +86,9 @@ import com.cairn.app.domain.PhoneGrouping
 import com.cairn.app.telephony.CallActions
 import com.cairn.app.telephony.rememberCallLauncher
 import com.cairn.app.ui.components.CairnAvatar
-import com.cairn.app.ui.components.CallHistoryRow
+import com.cairn.app.ui.components.callTypeColor
+import com.cairn.app.ui.components.callTypeIcon
+import com.cairn.app.ui.components.callTypeLabel
 import com.cairn.app.ui.components.EmptyState
 import com.cairn.app.ui.components.PillButton
 import com.cairn.app.ui.components.SearchPill
@@ -99,10 +103,12 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /**
- * Cairn's front door: a phone app first, an archive second. Huge wordmark,
- * one-tap search, the default-dialer pitch (until Cairn *is* the phone app),
- * big-avatar favorites, smart groups, chunky color-blocked tiles and the
- * latest activity — everything thumb-sized, nothing plain.
+ * Cairn's front door: a phone app first, an archive second. Wordmark below
+ * the status bar, one-tap search, the default-dialer pitch (until Cairn
+ * *is* the phone app), big-avatar favorites, smart groups, chunky
+ * color-blocked tiles and the latest activity. No phone icon beside any
+ * contact/activity row: tap calls (SIM picker), long-press opens detail.
+ * Bottom padding clears the NavHost overlay pill.
  */
 @Composable
 fun HomeScreen(
@@ -143,8 +149,8 @@ fun HomeScreen(
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 28.dp),
+        modifier = Modifier.fillMaxSize().statusBarsPadding(),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 100.dp),
         verticalArrangement = Arrangement.spacedBy(22.dp)
     ) {
         item(key = "header") {
@@ -198,7 +204,7 @@ fun HomeScreen(
                     Modifier.fillMaxWidth().padding(vertical = 36.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    CircularProgressIndicator(color = CairnColors.green)
+                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                 }
             }
         } else if (state.isEmptyArchive) {
@@ -297,15 +303,21 @@ fun HomeScreen(
                                     modifier = Modifier.padding(top = 2.dp, bottom = 2.dp)
                                 )
                             }
-                            CallHistoryRow(
+                            RecentActivityRow(
                                 name = call.displayName,
                                 number = call.rawNumber,
                                 type = call.callType,
                                 timestampEpoch = call.timestampEpoch,
                                 durationSeconds = call.durationSeconds,
                                 photoUri = call.photoUri,
-                                onClick = { onOpenCall(call.id) },
-                                onCallBack = { launchCall(call.rawNumber, call.contactId) }
+                                onCall = {
+                                    if (call.rawNumber.isNotBlank()) {
+                                        launchCall(call.rawNumber, call.contactId)
+                                    } else {
+                                        onOpenCall(call.id)
+                                    }
+                                },
+                                onOpenDetail = { onOpenCall(call.id) }
                             )
                         }
                     }
@@ -346,7 +358,7 @@ private fun HomeHeader(onOpenDialer: () -> Unit, onOpenSettings: () -> Unit) {
             Text(
                 "$greeting · $date".uppercase(),
                 style = MaterialTheme.typography.labelSmall,
-                color = CairnColors.green,
+                color = MaterialTheme.colorScheme.primary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -363,8 +375,8 @@ private fun HomeHeader(onOpenDialer: () -> Unit, onOpenSettings: () -> Unit) {
         CircleIconButton(
             icon = Icons.Filled.Dialpad,
             description = "Open dialer",
-            container = CairnColors.green,
-            content = Color.Black,
+            container = MaterialTheme.colorScheme.primary,
+            content = MaterialTheme.colorScheme.onPrimary,
             onClick = onOpenDialer
         )
     }
@@ -405,7 +417,7 @@ private fun SectionRow(title: String, actionLabel: String? = null, onAction: (()
             Text(
                 actionLabel,
                 style = MaterialTheme.typography.labelMedium,
-                color = CairnColors.green,
+                color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.clip(CircleShape).clickable(onClick = onAction)
                     .padding(horizontal = 8.dp, vertical = 4.dp)
             )
@@ -417,18 +429,21 @@ private fun SectionRow(title: String, actionLabel: String? = null, onAction: (()
 @Composable
 private fun DefaultDialerBanner(onMakeDefault: () -> Unit, onDismiss: () -> Unit) {
     Surface(
-        color = CairnColors.green,
+        color = MaterialTheme.colorScheme.primary,
         shape = RoundedCornerShape(32.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
         Box {
             Column(Modifier.padding(24.dp)) {
-                Surface(color = Color.Black, shape = CircleShape, modifier = Modifier.size(56.dp)) {
+                Surface(
+                    color = MaterialTheme.colorScheme.onPrimary, shape = CircleShape,
+                    modifier = Modifier.size(56.dp)
+                ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             Icons.Filled.Phone,
                             contentDescription = null,
-                            tint = CairnColors.green,
+                            tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(28.dp)
                         )
                     }
@@ -437,26 +452,26 @@ private fun DefaultDialerBanner(onMakeDefault: () -> Unit, onDismiss: () -> Unit
                 Text(
                     "Make Cairn your\nphone app",
                     style = MaterialTheme.typography.headlineLarge,
-                    color = Color.Black
+                    color = MaterialTheme.colorScheme.onPrimary
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
                     "Dial, answer and archive every call from one place — " +
                         "your history stays yours, on this device.",
                     style = MaterialTheme.typography.bodyLarge,
-                    color = Color.Black.copy(alpha = 0.72f)
+                    color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.78f)
                 )
                 Spacer(Modifier.height(18.dp))
                 PillButton(
                     text = "Set as default",
                     onClick = onMakeDefault,
                     icon = Icons.Filled.Call,
-                    containerColor = Color.Black,
-                    contentColor = Color.White
+                    containerColor = MaterialTheme.colorScheme.onPrimary,
+                    contentColor = MaterialTheme.colorScheme.primary
                 )
             }
             Surface(
-                color = Color.Black.copy(alpha = 0.12f),
+                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.16f),
                 shape = CircleShape,
                 modifier = Modifier.align(Alignment.TopEnd).padding(14.dp).size(36.dp)
                     .clickable(onClick = onDismiss)
@@ -465,7 +480,7 @@ private fun DefaultDialerBanner(onMakeDefault: () -> Unit, onDismiss: () -> Unit
                     Icon(
                         Icons.Filled.Close,
                         contentDescription = "Dismiss for now",
-                        tint = Color.Black,
+                        tint = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -553,7 +568,7 @@ private fun StatDivider() {
     Box(Modifier.width(1.dp).height(44.dp).background(MaterialTheme.colorScheme.outline))
 }
 
-/** Big favorite avatar: tap opens the person, long-press or the green badge calls. */
+/** Big favorite avatar + name only: tap calls (SIM picker), long-press opens the person. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FavoriteBubble(contact: ContactSummary, onOpen: () -> Unit, onCall: (() -> Unit)?) {
@@ -564,30 +579,11 @@ private fun FavoriteBubble(contact: ContactSummary, onOpen: () -> Unit, onCall: 
             .combinedClickable(
                 interactionSource = interaction,
                 indication = null,
-                onClick = onOpen,
-                onLongClick = onCall
+                onClick = onCall ?: onOpen,
+                onLongClick = onOpen
             )
     ) {
-        Box {
-            CairnAvatar(contact.displayName, contact.photoUri, size = 76.dp)
-            if (onCall != null) {
-                Surface(
-                    color = CairnColors.green,
-                    shape = CircleShape,
-                    modifier = Modifier.align(Alignment.BottomEnd).size(30.dp)
-                        .clickable(onClick = onCall)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            Icons.Filled.Call,
-                            contentDescription = "Call ${contact.displayName}",
-                            tint = Color.Black,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-            }
-        }
+        CairnAvatar(contact.displayName, contact.photoUri, size = 76.dp)
         Spacer(Modifier.height(8.dp))
         Text(
             contact.displayName.substringBefore(' '),
@@ -764,6 +760,69 @@ private fun QuickTiles(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Recent-activity row with NO phone icon beside it (like Recents): avatar,
+ * name, type/time/duration subtitle. Tap calls back via the SIM picker;
+ * long-press opens the call detail.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun RecentActivityRow(
+    name: String,
+    number: String,
+    type: com.cairn.app.data.local.entity.CallType,
+    timestampEpoch: Long,
+    durationSeconds: Int,
+    photoUri: String?,
+    onCall: () -> Unit,
+    onOpenDetail: () -> Unit
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val missed = type == com.cairn.app.data.local.entity.CallType.MISSED ||
+        type == com.cairn.app.data.local.entity.CallType.REJECTED
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().pressScale(interaction)
+            .combinedClickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = onCall,
+                onLongClick = onOpenDetail
+            )
+            .padding(horizontal = 4.dp, vertical = 9.dp)
+    ) {
+        CairnAvatar(name, photoUri, size = 52.dp)
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                name, style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = if (missed) CairnColors.danger else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1, overflow = TextOverflow.Ellipsis
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    callTypeIcon(type), contentDescription = callTypeLabel(type),
+                    tint = callTypeColor(type), modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(5.dp))
+                val duration = PhoneGrouping.formatDuration(durationSeconds)
+                Text(
+                    buildString {
+                        append(callTypeLabel(type))
+                        append(" · "); append(PhoneGrouping.formatCallTime(timestampEpoch))
+                        if (duration.isNotEmpty()) { append(" · "); append(duration) }
+                        if (number.isNotBlank() && number != name) { append(" · "); append(number) }
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }

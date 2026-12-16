@@ -45,6 +45,10 @@ data class CairnPreferences(
     val noiseSuppression: Boolean = true,
     val callerIdDisplay: String = "name_number",
     val vibrateOnCall: Boolean = true,
+    /** Where Cairn opens on cold start: recents | contacts | home | dialpad. */
+    val startRoute: String = "recents",
+    /** Recent search queries, most recent first, capped at 12. */
+    val searchHistory: List<String> = emptyList(),
     val backendBaseUrl: String = DEFAULT_BACKEND_URL,
     val authToken: String? = null,
     val authEmail: String? = null,
@@ -88,6 +92,8 @@ class PreferencesRepository @Inject constructor(
             noiseSuppression = p[NOISE_SUPPRESSION] ?: true,
             callerIdDisplay = p[CALLER_ID_DISPLAY] ?: "name_number",
             vibrateOnCall = p[VIBRATE_ON_CALL] ?: true,
+            startRoute = p[START_ROUTE] ?: "recents",
+            searchHistory = decodeSearchHistory(p[SEARCH_HISTORY]),
             backendBaseUrl = p[BACKEND_URL] ?: CairnPreferences.DEFAULT_BACKEND_URL,
             authToken = p[AUTH_TOKEN],
             authEmail = p[AUTH_EMAIL],
@@ -129,6 +135,29 @@ class PreferencesRepository @Inject constructor(
     suspend fun setNoiseSuppression(on: Boolean) = edit { it[NOISE_SUPPRESSION] = on }
     suspend fun setCallerIdDisplay(value: String) = edit { it[CALLER_ID_DISPLAY] = value }
     suspend fun setVibrateOnCall(on: Boolean) = edit { it[VIBRATE_ON_CALL] = on }
+    suspend fun setStartRoute(route: String) = edit { it[START_ROUTE] = route }
+
+    /** Replace the whole search history (trimmed, de-duplicated, max 12). */
+    suspend fun setSearchHistory(history: List<String>) = edit {
+        it[SEARCH_HISTORY] = encodeSearchHistory(history)
+    }
+
+    /**
+     * Record [query] at the front of the search history. Blank queries are
+     * ignored; an existing identical entry (case-insensitive) moves to the
+     * front instead of duplicating. Capped at [MAX_SEARCH_HISTORY].
+     */
+    suspend fun addSearchHistory(query: String) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return
+        edit { prefs ->
+            val existing = decodeSearchHistory(prefs[SEARCH_HISTORY])
+                .filterNot { it.equals(trimmed, ignoreCase = true) }
+            prefs[SEARCH_HISTORY] = encodeSearchHistory(listOf(trimmed) + existing)
+        }
+    }
+
+    suspend fun clearSearchHistory() = edit { it.remove(SEARCH_HISTORY) }
     suspend fun setLastArchivedCallTimestamp(epoch: Long) = edit { it[LAST_ARCHIVED] = epoch }
 
     suspend fun setAuth(token: String?, email: String?) = edit {
@@ -141,6 +170,28 @@ class PreferencesRepository @Inject constructor(
     }
 
     companion object {
+        const val MAX_SEARCH_HISTORY = 12
+
+        /**
+         * Search history is stored as one newline-joined string so order
+         * (most recent first) survives, unlike a string set. Newlines inside
+         * a query are flattened to spaces on encode.
+         */
+        fun encodeSearchHistory(history: List<String>): String =
+            history.asSequence()
+                .map { it.replace('\n', ' ').replace('\r', ' ').trim() }
+                .filter { it.isNotEmpty() }
+                .distinctBy { it.lowercase() }
+                .take(MAX_SEARCH_HISTORY)
+                .joinToString("\n")
+
+        fun decodeSearchHistory(raw: String?): List<String> =
+            raw?.split("\n")
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.take(MAX_SEARCH_HISTORY)
+                ?: emptyList()
+
         fun parsePerContactSim(raw: String): Map<Long, Int> =
             raw.split(";").mapNotNull { part ->
                 val kv = part.split("=")
@@ -166,6 +217,8 @@ class PreferencesRepository @Inject constructor(
         private val NOISE_SUPPRESSION = booleanPreferencesKey("noise_suppression")
         private val CALLER_ID_DISPLAY = stringPreferencesKey("caller_id_display")
         private val VIBRATE_ON_CALL = booleanPreferencesKey("vibrate_on_call")
+        private val START_ROUTE = stringPreferencesKey("start_route")
+        private val SEARCH_HISTORY = stringPreferencesKey("search_history")
         private val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
         private val LOCK_ENABLED = booleanPreferencesKey("lock_enabled")
         private val AUTO_LOCK_MINUTES = intPreferencesKey("auto_lock_minutes")

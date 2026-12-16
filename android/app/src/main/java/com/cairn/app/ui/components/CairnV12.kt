@@ -2,6 +2,7 @@ package com.cairn.app.ui.components
 
 import android.content.Context
 import android.telephony.SubscriptionManager
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Call
@@ -31,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -251,22 +254,22 @@ fun SearchSettingsPill(
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
         ) {
             Box(
-                Modifier.size(42.dp).clickable(onClick = onSearch),
+                Modifier.size(38.dp).clickable(onClick = onSearch),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Filled.Search, contentDescription = "Search", modifier = Modifier.size(22.dp))
+                Icon(Icons.Filled.Search, contentDescription = "Search", modifier = Modifier.size(20.dp))
             }
             Box(
-                Modifier.size(42.dp).clickable(onClick = onSettings),
+                Modifier.size(38.dp).clickable(onClick = onSettings),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     Icons.Filled.Settings,
                     contentDescription = settingsDescription,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }
@@ -471,4 +474,182 @@ fun WhatsAppRoundAction(number: String?, modifier: Modifier = Modifier, size: Dp
         modifier = modifier,
         size = size
     )
+}
+
+// ---------------------------------------------------------------------------
+// v1.3 reference dialpad pieces: plain keys (no circles) and one combined
+// green SIM1|SIM2 pill. Used by the Recents dialpad sheet and DialerScreen.
+// ---------------------------------------------------------------------------
+
+/**
+ * Plain T9 keypad like the stock reference: bare digit (~28sp) with small
+ * grey letters under it, generous spacing, subtle ripple + press scale.
+ * No circular key backgrounds.
+ */
+@Composable
+fun PlainKeypad(
+    onKey: (String) -> Unit,
+    onZeroLongPress: () -> Unit,
+    modifier: Modifier = Modifier,
+    keyHeight: Dp = 60.dp
+) {
+    val rows = listOf(
+        listOf("1" to "", "2" to "ABC", "3" to "DEF"),
+        listOf("4" to "GHI", "5" to "JKL", "6" to "MNO"),
+        listOf("7" to "PQRS", "8" to "TUV", "9" to "WXYZ"),
+        listOf("*" to "", "0" to "+", "#" to "")
+    )
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        rows.forEach { row ->
+            Row(Modifier.fillMaxWidth()) {
+                row.forEach { (digit, letters) ->
+                    val interaction = remember { MutableInteractionSource() }
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier.weight(1f).height(keyHeight)
+                            .clip(RoundedCornerShape(20.dp))
+                            .pressScale(interaction)
+                            .combinedClickable(
+                                interactionSource = interaction,
+                                // Default indication = subtle bounded ripple.
+                                onClick = { onKey(digit) },
+                                onLongClick = if (digit == "0") onZeroLongPress else null
+                            )
+                    ) {
+                        Text(
+                            digit,
+                            fontSize = 28.sp,
+                            fontWeight = FontWeight.Medium,
+                            lineHeight = 30.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            letters.ifEmpty { " " },
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Medium,
+                            letterSpacing = 2.sp,
+                            lineHeight = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * ONE combined green call pill like the reference: dual-SIM splits into
+ * SIM 1 | SIM 2 halves with a hairline divider (phone icon in each half),
+ * single-SIM is one "Call" pill. Green is fixed ([CairnColors.green]),
+ * independent of the accent colour. A green WhatsApp circle sits to the
+ * right when the enhancement is on and WhatsApp is installed.
+ * [onCall] receives the SIM slot (null = let the call launcher decide).
+ */
+@Composable
+fun CombinedSimCallPill(
+    number: String,
+    onCall: (simSlot: Int?) -> Unit,
+    modifier: Modifier = Modifier,
+    showWhatsApp: Boolean = true
+) {
+    val context = LocalContext.current
+    val prefs = rememberCairnPreferences()
+    val sims = rememberActiveSims()
+    val enabled = number.isNotBlank()
+    val whatsappInstalled = remember(context) { CallActions.isWhatsAppInstalled(context) }
+    val whatsappVisible = showWhatsApp && prefs.whatsappEnhancement && whatsappInstalled
+
+    Row(
+        modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Surface(
+            color = CairnColors.green.copy(alpha = if (enabled) 1f else 0.35f),
+            shape = CircleShape,
+            modifier = Modifier.weight(1f).height(56.dp)
+        ) {
+            Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                if (sims.size >= 2) {
+                    sims.take(2).forEachIndexed { index, sim ->
+                        if (index > 0) {
+                            Box(
+                                Modifier.width(1.dp).height(28.dp)
+                                    .background(Color.Black.copy(alpha = 0.25f), CircleShape)
+                            )
+                        }
+                        CombinedSimHalf(
+                            label = "SIM ${sim.slot + 1}",
+                            enabled = enabled,
+                            onClick = { onCall(sim.slot) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                } else {
+                    CombinedSimHalf(
+                        label = "Call",
+                        enabled = enabled,
+                        onClick = { onCall(null) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+        if (whatsappVisible) {
+            val interaction = remember { MutableInteractionSource() }
+            Surface(
+                color = Color(0xFF25D366).copy(alpha = if (enabled) 1f else 0.35f),
+                shape = CircleShape,
+                modifier = Modifier.size(56.dp).pressScale(interaction)
+                    .clickable(
+                        interactionSource = interaction, indication = null,
+                        enabled = enabled
+                    ) { CallActions.openWhatsApp(context, number) }
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.Chat,
+                        contentDescription = "WhatsApp $number",
+                        tint = Color.White,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CombinedSimHalf(
+    label: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val interaction = remember { MutableInteractionSource() }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+        modifier = modifier.fillMaxSize()
+            .pressScale(interaction)
+            .clickable(
+                interactionSource = interaction, indication = null,
+                enabled = enabled, onClick = onClick
+            )
+            .padding(horizontal = 8.dp)
+    ) {
+        Icon(
+            Icons.Filled.Call, contentDescription = null,
+            tint = Color.Black, modifier = Modifier.size(21.dp)
+        )
+        Spacer(Modifier.width(7.dp))
+        Text(
+            label, color = Color.Black,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.ExtraBold,
+            maxLines = 1, overflow = TextOverflow.Ellipsis
+        )
+    }
 }

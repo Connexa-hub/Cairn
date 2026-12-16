@@ -7,9 +7,11 @@ import androidx.paging.cachedIn
 import com.cairn.app.data.local.dao.ContactSummary
 import com.cairn.app.data.local.entity.CallLogEntity
 import com.cairn.app.data.local.entity.ContactEntity
+import com.cairn.app.data.preferences.PreferencesRepository
 import com.cairn.app.data.repository.CallLogRepository
 import com.cairn.app.data.repository.ContactRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
@@ -20,7 +22,8 @@ import javax.inject.Inject
 @HiltViewModel
 class SearchViewModel @Inject constructor(
     private val callLogRepository: CallLogRepository,
-    private val contactRepository: ContactRepository
+    private val contactRepository: ContactRepository,
+    private val preferencesRepository: PreferencesRepository
 ) : ViewModel() {
 
     private val _query = MutableStateFlow("")
@@ -106,6 +109,21 @@ class SearchViewModel @Inject constructor(
 
     fun onQueryChange(newQuery: String) {
         _query.value = newQuery
+    }
+
+    /**
+     * Persist a submitted / acted-on query into search history (shown as
+     * chips on the empty search screen). Blank queries are ignored; the
+     * repository owns dedupe/capping.
+     */
+    fun recordSearch(query: String = _query.value) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch { preferencesRepository.addSearchHistory(trimmed) }
+    }
+
+    fun clearSearchHistory() {
+        viewModelScope.launch { preferencesRepository.clearSearchHistory() }
     }
 
     // Surfaced in the UI as helper chips so users discover the query language.

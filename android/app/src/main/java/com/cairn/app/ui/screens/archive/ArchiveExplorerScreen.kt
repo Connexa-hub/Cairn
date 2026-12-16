@@ -1,6 +1,8 @@
 package com.cairn.app.ui.screens.archive
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -79,7 +81,7 @@ fun ArchiveExplorerScreen(
     else (availableYears.indexOf(selectedYear.toString()) + 1).coerceAtLeast(0)
 
     Column(
-        Modifier.fillMaxSize().padding(horizontal = 20.dp)
+        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp)
     ) {
         Spacer(Modifier.height(18.dp))
         CairnHeader(
