@@ -122,7 +122,7 @@ class LockRoutingTest {
             LockRouting.destinationAfterUnlock(Routes.SEARCH, "recents")
         )
         assertEquals(
-            Routes.TIMELINE,
+            Routes.timeline(),
             LockRouting.destinationAfterUnlock(null, "recents")
         )
     }

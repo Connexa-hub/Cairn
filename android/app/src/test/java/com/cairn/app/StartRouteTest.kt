@@ -8,7 +8,7 @@ import org.junit.Test
 class StartRouteTest {
 
     @Test fun recentsMapsToTimeline() {
-        assertEquals(Routes.TIMELINE, Routes.startDestination("recents"))
+        assertEquals(Routes.timeline(), Routes.startDestination("recents"))
     }
 
     @Test fun contactsMapsToContacts() {
@@ -24,9 +24,9 @@ class StartRouteTest {
     }
 
     @Test fun unknownValueFallsBackToRecents() {
-        assertEquals(Routes.TIMELINE, Routes.startDestination("settings"))
-        assertEquals(Routes.TIMELINE, Routes.startDestination(""))
-        assertEquals(Routes.TIMELINE, Routes.startDestination("RECENTS"))
+        assertEquals(Routes.timeline(), Routes.startDestination("settings"))
+        assertEquals(Routes.timeline(), Routes.startDestination(""))
+        assertEquals(Routes.timeline(), Routes.startDestination("RECENTS"))
     }
 }
 

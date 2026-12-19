@@ -39,6 +39,7 @@ class MainActivity : FragmentActivity() {
 
     /** Route requested by an external intent (dialer role, widget, tel: link). */
     private var initialRoute by mutableStateOf<String?>(null)
+    private var initialRouteNonce by mutableStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -49,8 +50,10 @@ class MainActivity : FragmentActivity() {
             val prefs by preferences.preferences.collectAsState(initial = CairnPreferences())
             // Keep the launcher icon in step with the saved accent
             // (covers accents chosen before v1.4.1 and custom colours).
-            LaunchedEffect(prefs.accentColorArgb) {
-                LauncherIcons.sync(this@MainActivity, prefs.accentColorArgb)
+            LaunchedEffect(prefs.accentColorArgb, prefs.showPhoneIcon) {
+                LauncherIcons.sync(
+                    this@MainActivity, prefs.accentColorArgb, prefs.showPhoneIcon
+                )
             }
             LaunchedEffect(prefs.screenshotProtection) {
                 if (prefs.screenshotProtection) {
@@ -68,7 +71,7 @@ class MainActivity : FragmentActivity() {
                 avatarStyle = prefs.avatarStyle,
                 customAvatarPath = prefs.customAvatarPath
             ) {
-                CairnNavHost(initialRoute = initialRoute)
+                CairnNavHost(initialRoute = initialRoute, initialRouteNonce = initialRouteNonce)
             }
         }
     }
@@ -78,7 +81,10 @@ class MainActivity : FragmentActivity() {
         setIntent(intent)
         // Only replace the route when the new intent actually asks for one,
         // so a plain relaunch doesn't yank the user somewhere else.
-        routeFromIntent(intent)?.let { initialRoute = it }
+        routeFromIntent(intent)?.let {
+            initialRoute = it
+            initialRouteNonce++
+        }
     }
 
     /**
@@ -119,15 +125,55 @@ class MainActivity : FragmentActivity() {
             if (intent == null) return null
             LockRouting.sanitizeExternalRoute(intent.getStringExtra(EXTRA_ROUTE))
                 ?.let { return it }
+            // Separate "Phone" launcher entry (activity-alias): opens
+            // Recents with the dialpad up, like a stock phone app. The
+            // Cairn entry keeps the user's chosen start route.
+            val component = intent.component?.className.orEmpty()
+            if (component.contains(".PhoneActivity")) {
+                return Routes.timeline(dialpad = true)
+            }
             return when (intent.action) {
-                Intent.ACTION_DIAL, Intent.ACTION_VIEW -> {
+                Intent.ACTION_DIAL -> {
                     val number = intent.data?.schemeSpecificPart.orEmpty()
                     Routes.dialer(number)
                 }
-                // Hardware call button / headset hook: open the dialer empty.
-                Intent.ACTION_CALL_BUTTON -> Routes.dialer()
+                Intent.ACTION_VIEW -> {
+                    val data = intent.data
+                    when {
+                        // System missed-call notification / call-log
+                        // VIEW intent: land on Recents, Missed tab.
+                        isCallLogIntent(intent) ->
+                            Routes.timeline(missed = true)
+                        data?.scheme == "tel" ->
+                            Routes.dialer(data.schemeSpecificPart.orEmpty())
+                        else -> null
+                    }
+                }
+                // Hardware call button / headset hook: Phone surface.
+                Intent.ACTION_CALL_BUTTON -> Routes.timeline(dialpad = true)
                 else -> null
             }
+        }
+
+        /**
+         * Does this intent ask for the call log? The system missed-call
+         * notification fires ACTION_VIEW on the call-log URI / calls
+         * MIME type; Cairn handles it in the manifest so it is listed
+         * (and, as default phone app, chosen) instead of a contacts
+         * chooser that never listed Cairn.
+         */
+        fun isCallLogIntent(intent: Intent): Boolean {
+            val type = intent.type.orEmpty()
+            if (type == "vnd.android.cursor.dir/calls" ||
+                type == "vnd.android.cursor.item/calls"
+            ) {
+                return true
+            }
+            val data = intent.data ?: return false
+            return data.scheme == "content" &&
+                (data.host == "call_log" ||
+                    data.path.orEmpty().contains("call_log") ||
+                    data.path.orEmpty().endsWith("/calls"))
         }
     }
 }

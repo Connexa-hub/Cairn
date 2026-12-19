@@ -8,6 +8,21 @@ import android.content.Intent
 class CallActionReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent?) {
+        // Missed-call notification actions work with no live call.
+        when (intent?.action) {
+            ACTION_CLEAR_MISSED -> {
+                MissedCallNotifier.clear(context)
+                return
+            }
+            ACTION_CALLBACK -> {
+                val number = intent.getStringExtra(EXTRA_NUMBER)
+                MissedCallNotifier.clear(context)
+                if (!number.isNullOrBlank()) {
+                    CallActions.placeCall(context, number)
+                }
+                return
+            }
+        }
         val primary = CallManager.primary() ?: return
         when (intent?.action) {
             ACTION_ANSWER -> {
@@ -28,5 +43,8 @@ class CallActionReceiver : BroadcastReceiver() {
         const val ACTION_ANSWER = "com.cairn.app.action.ANSWER_CALL"
         const val ACTION_DECLINE = "com.cairn.app.action.DECLINE_CALL"
         const val ACTION_END = "com.cairn.app.action.END_CALL"
+        const val ACTION_CALLBACK = "com.cairn.app.action.CALL_BACK_MISSED"
+        const val ACTION_CLEAR_MISSED = "com.cairn.app.action.CLEAR_MISSED"
+        const val EXTRA_NUMBER = "extra_number"
     }
 }

@@ -49,37 +49,59 @@ object LauncherIcons {
     fun isExactPreset(argb: Long): Boolean = presets.any { it.argb == argb }
 
     /**
-     * Enable the alias matching [accentArgb] and disable the rest.
-     * No-op when already correct. DONT_KILL_APP keeps the running app (and
-     * any live call UI) alive; some launchers take a few seconds to show
-     * the recoloured icon, which is normal Android behaviour.
+     * Enable the aliases matching [accentArgb] and disable the rest.
+     * Cairn has two launcher entries in one package (v1.5.2): "Cairn"
+     * (contacts/archive, MainActivity<Accent>) and "Phone" (dialer,
+     * PhoneActivity<Accent>), each recoloured by accent exactly like
+     * before. [showPhoneIcon] hides the Phone entry entirely when off.
+     * No-op when already correct. DONT_KILL_APP keeps the running app
+     * (and any live call UI) alive; some launchers take a few seconds
+     * to show the recoloured icon, which is normal Android behaviour.
      */
-    fun sync(context: Context, accentArgb: Long) {
+    fun sync(context: Context, accentArgb: Long, showPhoneIcon: Boolean = true) {
         runCatching {
             val pm = context.packageManager
             val wanted = presetFor(accentArgb).aliasSuffix
             presets.forEach { preset ->
-                val component = ComponentName(
-                    context.packageName,
-                    "${context.packageName}.MainActivity${preset.aliasSuffix}"
+                syncAlias(
+                    pm, context.packageName,
+                    "MainActivity${preset.aliasSuffix}",
+                    shouldEnable = preset.aliasSuffix == wanted,
+                    defaultEnabled = preset.aliasSuffix == "Green"
                 )
-                val state = pm.getComponentEnabledSetting(component)
-                val enabled = state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED ||
-                    (state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT &&
-                        preset.aliasSuffix == "Green")
-                val shouldEnable = preset.aliasSuffix == wanted
-                if (enabled != shouldEnable) {
-                    pm.setComponentEnabledSetting(
-                        component,
-                        if (shouldEnable) {
-                            PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-                        } else {
-                            PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-                        },
-                        PackageManager.DONT_KILL_APP
-                    )
-                }
+                syncAlias(
+                    pm, context.packageName,
+                    "PhoneActivity${preset.aliasSuffix}",
+                    shouldEnable = showPhoneIcon &&
+                        preset.aliasSuffix == wanted,
+                    defaultEnabled = preset.aliasSuffix == "Green"
+                )
             }
+        }
+    }
+
+    private fun syncAlias(
+        pm: PackageManager,
+        packageName: String,
+        classSuffix: String,
+        shouldEnable: Boolean,
+        defaultEnabled: Boolean
+    ) {
+        val component = ComponentName(packageName, "$packageName.$classSuffix")
+        val state = pm.getComponentEnabledSetting(component)
+        val enabled = state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED ||
+            (state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT &&
+                defaultEnabled)
+        if (enabled != shouldEnable) {
+            pm.setComponentEnabledSetting(
+                component,
+                if (shouldEnable) {
+                    PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                } else {
+                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                },
+                PackageManager.DONT_KILL_APP
+            )
         }
     }
 }

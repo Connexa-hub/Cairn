@@ -90,10 +90,16 @@ class AppearanceViewModel @Inject constructor(
     fun setDarkTheme(dark: Boolean) = setThemeMode(if (dark) "dark" else "light")
 
     fun setAccentColor(context: android.content.Context, argb: Long) {
-        viewModelScope.launch { preferencesRepository.setAccentColor(argb) }
-        // Recolour the home-screen icon too (preset alias; custom colours
-        // map to the nearest preset — Android has no runtime icon tint).
-        LauncherIcons.sync(context, argb)
+        viewModelScope.launch {
+            preferencesRepository.setAccentColor(argb)
+            // Recolour both home-screen icons too (preset aliases; custom
+            // colours map to the nearest preset — Android has no runtime
+            // icon tint). Preserve the Phone-entry visibility choice.
+            LauncherIcons.sync(
+                context, argb,
+                preferencesRepository.current().showPhoneIcon
+            )
+        }
     }
 
     fun setDynamicColor(dynamic: Boolean) {
