@@ -17,8 +17,8 @@ android {
         applicationId = "com.cairn.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 9
-        versionName = "1.5.0"
+        versionCode = 10
+        versionName = "1.5.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Cairn's backup service, preconfigured — users never type a URL.
         // Service name matches backend/render.yaml (cairn-backup-backend).

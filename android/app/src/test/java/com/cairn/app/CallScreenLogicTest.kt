@@ -60,6 +60,69 @@ class CallNotificationModeTest {
         }
     }
 
+    // v1.5.1: a ringing call must never have no visible surface.
+    @Test fun ringingAlwaysSurfacesSomewhere() {
+        val surfaces = CallScreenLogic.RingingSurface.entries
+        for (ui in listOf(true, false)) {
+            for (locked in listOf(true, false)) {
+                for (usable in listOf(true, false)) {
+                    for (fsi in listOf(true, false)) {
+                        val surface = CallScreenLogic.ringingSurface(
+                            ringing = true, uiForeground = ui,
+                            lockedOrScreenOff = locked,
+                            notificationsUsable = usable,
+                            fullScreenIntentAllowed = fsi
+                        )
+                        assertTrue(surface in surfaces)
+                        assertTrue(
+                            surface != CallScreenLogic.RingingSurface.NONE
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    @Test fun ringingWithNotificationsOffLaunchesUi() {
+        // The v1.4.2 invisible-incoming-call bug: no permission / blocked
+        // channel must fall back to launching the in-call UI, in every
+        // lock state, instead of posting nothing.
+        for (locked in listOf(true, false)) {
+            assertEquals(
+                CallScreenLogic.RingingSurface.LAUNCH_UI_FALLBACK,
+                CallScreenLogic.ringingSurface(
+                    ringing = true, uiForeground = false,
+                    lockedOrScreenOff = locked,
+                    notificationsUsable = false,
+                    fullScreenIntentAllowed = true
+                )
+            )
+        }
+    }
+
+    @Test fun ringingSurfacesByContext() {
+        assertEquals(
+            CallScreenLogic.RingingSurface.BANNER,
+            CallScreenLogic.ringingSurface(true, false, false, true, true)
+        )
+        assertEquals(
+            CallScreenLogic.RingingSurface.FULL_SCREEN,
+            CallScreenLogic.ringingSurface(true, false, true, true, true)
+        )
+        assertEquals(
+            CallScreenLogic.RingingSurface.LAUNCH_UI_FALLBACK,
+            CallScreenLogic.ringingSurface(true, false, true, true, false)
+        )
+        assertEquals(
+            CallScreenLogic.RingingSurface.IN_UI,
+            CallScreenLogic.ringingSurface(true, true, false, false, false)
+        )
+        assertEquals(
+            CallScreenLogic.RingingSurface.NONE,
+            CallScreenLogic.ringingSurface(false, false, false, true, true)
+        )
+    }
+
     @Test fun noCallOrEndedCallGetsNoNotification() {
         assertEquals(NotificationMode.NONE, mode(hasCall = false))
         assertEquals(NotificationMode.NONE, mode(disconnected = true))

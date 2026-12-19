@@ -308,18 +308,19 @@ class CairnInCallService : InCallService() {
         primary: CallManager.CallSnapshot,
         mode: CallScreenLogic.NotificationMode
     ) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            // Without the permission there is no banner; locked incoming
-            // calls still get the directly-launched full-screen UI, and
-            // the ongoing call remains reachable by reopening Cairn.
-            // As the default dialer the direct launch still works.
-            if (mode == CallScreenLogic.NotificationMode.INCOMING_BANNER &&
+        val ringingMode = mode == CallScreenLogic.NotificationMode.INCOMING_BANNER ||
+            mode == CallScreenLogic.NotificationMode.INCOMING_FULL_SCREEN ||
+            mode == CallScreenLogic.NotificationMode.INCOMING_IN_UI
+        if (!notificationsUsable()) {
+            // No banner is possible (permission not granted, notifications
+            // off, or the incoming channel blocked). A ringing call must
+            // never be invisible: launch the in-call UI directly, in
+            // every ringing mode — v1.4.2 only did this for the banner
+            // case and could strand the call with nothing on screen and
+            // nothing in the shade.
+            if (ringingMode && !CallManager.inCallUiForeground &&
                 primary.call !in launchedFor
             ) {
-                // Never strand a ringing call with no surface at all.
                 launchInCallUi(primary.call)
             }
             return
@@ -378,7 +379,13 @@ class CairnInCallService : InCallService() {
                 .setCategory(NotificationCompat.CATEGORY_CALL)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setOngoing(true)
-                .setOnlyAlertOnce(true)
+                // Ringing must alert even when it replaces the quiet
+                // ongoing entry under the same notification id
+                // (call-waiting); onlyAlertOnce would swallow the banner.
+                .setOnlyAlertOnce(
+                    mode == CallScreenLogic.NotificationMode.ONGOING_QUIET ||
+                        mode == CallScreenLogic.NotificationMode.INCOMING_IN_UI
+                )
                 .setContentIntent(contentIntent)
                 .addPerson(person)
             if (callerPhoto != null) builder.setLargeIcon(callerPhoto)
@@ -445,9 +452,37 @@ class CairnInCallService : InCallService() {
 
         val notification = runCatching { build(withCallStyle = true) }
             .getOrElse { build(withCallStyle = false) }
-        runCatching {
+        val posted = runCatching {
             notificationManager().notify(NOTIFICATION_ID, notification)
             lastNotificationSignature = signature
+            true
+        }.getOrDefault(false)
+        if (ringing && !CallManager.inCallUiForeground) {
+            // Verify the post actually landed. If the system/OEM dropped
+            // it (blocked channel, revoked permission mid-call, oversized
+            // payload), fall back to launching the in-call UI so the
+            // ringing call is never invisible.
+            if (!posted && primary.call !in launchedFor) {
+                launchInCallUi(primary.call)
+            } else {
+                scope.launch {
+                    delay(700)
+                    val stillRinging = CallManager.primary()?.let {
+                        it.isRinging && it.call == primary.call
+                    } == true
+                    val visible = runCatching {
+                        notificationManager().activeNotifications
+                            .any { it.id == NOTIFICATION_ID }
+                    }.getOrDefault(true)
+                    if (stillRinging && !visible &&
+                        !CallManager.inCallUiForeground &&
+                        primary.call !in launchedFor
+                    ) {
+                        lastNotificationSignature = null
+                        launchInCallUi(primary.call)
+                    }
+                }
+            }
         }
     }
 
@@ -483,7 +518,24 @@ class CairnInCallService : InCallService() {
                         if (!photoUri.isNullOrBlank()) {
                             cachedCallerPhoto = contentResolver
                                 .openInputStream(Uri.parse(photoUri))?.use { stream ->
-                                    BitmapFactory.decodeStream(stream)
+                                    // Cap the bitmap: a full-size contact
+                                    // photo can exceed the notification
+                                    // transaction limit and get the whole
+                                    // banner silently dropped.
+                                    BitmapFactory.decodeStream(stream)?.let { bmp ->
+                                        val max = 256
+                                        if (bmp.width <= max && bmp.height <= max) bmp
+                                        else {
+                                            val scale = max.toFloat() /
+                                                maxOf(bmp.width, bmp.height)
+                                            Bitmap.createScaledBitmap(
+                                                bmp,
+                                                (bmp.width * scale).toInt().coerceAtLeast(1),
+                                                (bmp.height * scale).toInt().coerceAtLeast(1),
+                                                true
+                                            )
+                                        }
+                                    }
                                 }
                         }
                     }
@@ -499,6 +551,32 @@ class CairnInCallService : InCallService() {
             Intent(this, CallActionReceiver::class.java).setAction(action),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+
+    /**
+     * Can a call notification actually reach the user right now?
+     * Permission granted (API 33+), notifications enabled for the app,
+     * and the incoming channel not blocked (importance NONE).
+     */
+    private fun notificationsUsable(): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                this, Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return false
+        }
+        val manager = notificationManager()
+        if (!manager.areNotificationsEnabled()) return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = manager.getNotificationChannel(CHANNEL_INCOMING)
+            if (channel != null &&
+                channel.importance == NotificationManager.IMPORTANCE_NONE
+            ) {
+                return false
+            }
+        }
+        return true
+    }
 
     private fun cancelCallNotification() {
         lastNotificationSignature = null
@@ -539,14 +617,21 @@ class CairnInCallService : InCallService() {
         }
         runCatching {
             notificationManager().createNotificationChannels(listOf(incoming, ongoing))
+            // Retire the pre-v1.5.1 channel so its (possibly user-silenced)
+            // settings can't shadow the fresh incoming channel.
+            notificationManager().deleteNotificationChannel(CHANNEL_INCOMING_LEGACY)
         }
     }
 
     companion object {
-        // Same id as the old single channel, now incoming-only; ongoing
-        // calls moved to the quiet channel so existing installs stop
-        // banner-ing during outgoing/active calls immediately.
-        const val CHANNEL_INCOMING = "cairn_calls"
+        // Fresh channel id (v1.5.1): the old "cairn_calls" channel was
+        // the one that banner-ed during outgoing calls, so a user who
+        // silenced/blocked it in system settings would silently lose
+        // incoming-call banners too — Android preserves per-channel
+        // settings across updates and importance changes are ignored.
+        // A new id starts from the declared IMPORTANCE_HIGH again.
+        const val CHANNEL_INCOMING = "cairn_incoming_calls_v2"
+        private const val CHANNEL_INCOMING_LEGACY = "cairn_calls"
         const val CHANNEL_ONGOING = "cairn_ongoing_call"
         private const val NOTIFICATION_ID = 4201
         private const val REQUEST_CONTENT = 1

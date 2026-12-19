@@ -43,6 +43,36 @@ object CallScreenLogic {
         ONGOING_QUIET
     }
 
+    /** How a ringing call is guaranteed to surface. Never "nothing". */
+    enum class RingingSurface {
+        BANNER, FULL_SCREEN, IN_UI, LAUNCH_UI_FALLBACK, NONE
+    }
+
+    /**
+     * Decide the ringing surface taking notification health into account.
+     * v1.4.2 could strand a ringing call with no visible surface at all:
+     * if POST_NOTIFICATIONS was not granted, notifications were switched
+     * off, or the (reused) call channel had been silenced by the user,
+     * the banner was never posted and the only fallback was a background
+     * activity launch some OEMs block. Now: whenever notifications can't
+     * be trusted, launch the in-call UI directly — a ringing phone must
+     * always show something answerable.
+     */
+    fun ringingSurface(
+        ringing: Boolean,
+        uiForeground: Boolean,
+        lockedOrScreenOff: Boolean,
+        notificationsUsable: Boolean,
+        fullScreenIntentAllowed: Boolean
+    ): RingingSurface = when {
+        !ringing -> RingingSurface.NONE
+        uiForeground -> RingingSurface.IN_UI
+        !notificationsUsable -> RingingSurface.LAUNCH_UI_FALLBACK
+        lockedOrScreenOff && fullScreenIntentAllowed -> RingingSurface.FULL_SCREEN
+        lockedOrScreenOff -> RingingSurface.LAUNCH_UI_FALLBACK
+        else -> RingingSurface.BANNER
+    }
+
     fun notificationMode(
         hasCall: Boolean,
         ringing: Boolean,
