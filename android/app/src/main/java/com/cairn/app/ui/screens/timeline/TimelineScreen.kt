@@ -134,8 +134,10 @@ import kotlin.math.roundToInt
  * circled-i), and a dialpad sheet that slides up over the lower part of the
  * list with no scrim — toggled from the NavHost bottom-right button.
  *
- * Gestures: tap a row to call back (SIM picker when dual-SIM), info opens
- * call detail, swipe right calls, swipe left deletes (undo), long press
+ * Repeated calls from one number catalog into a single row with a ×N
+ * count (v1.5.2; toggle in Call Settings). Gestures: tap a row (or its
+ * circled-i) to open the call history for that number, swipe right
+ * calls back, swipe left deletes the catalog group (undo), long press
  * opens every other action.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -150,6 +152,8 @@ fun TimelineScreen(
     onAddToExistingContact: (Long, String) -> Unit = { _, _ -> },
     dialpadVisible: Boolean = false,
     onDialpadVisibleChange: (Boolean) -> Unit = {},
+    initialDialpad: Boolean = false,
+    initialMissed: Boolean = false,
     viewModel: TimelineViewModel = hiltViewModel()
 ) {
     val typeFilter by viewModel.typeFilter.collectAsStateWithLifecycle()
@@ -167,6 +171,7 @@ fun TimelineScreen(
     val scope = rememberCoroutineScope()
 
     var sheetCall by remember { mutableStateOf<CallSummary?>(null) }
+    var confirmDeleteGroup by remember { mutableStateOf<CallSummary?>(null) }
     var groupPickCall by remember { mutableStateOf<CallSummary?>(null) }
     var addToExistingCall by remember { mutableStateOf<CallSummary?>(null) }
     // NavHost owns the toggle button; sync both ways so tapping it again
@@ -174,22 +179,53 @@ fun TimelineScreen(
     var showDialpad by rememberSaveable { mutableStateOf(false) }
     var dialpadNumber by rememberSaveable { mutableStateOf("") }
 
-    LaunchedEffect(dialpadVisible) { showDialpad = dialpadVisible }
     fun setDialpad(visible: Boolean) {
         showDialpad = visible
         onDialpadVisibleChange(visible)
     }
 
+    LaunchedEffect(dialpadVisible) { showDialpad = dialpadVisible }
+
+    // Deep links: Phone entry lands here with the dialpad up; the
+    // missed-call notification lands on the Missed tab. Either way,
+    // seeing Recents clears Cairn's missed-call notification.
+    LaunchedEffect(initialDialpad, initialMissed) {
+        if (initialDialpad) setDialpad(true)
+        if (initialMissed) viewModel.setTypeFilter(CallType.MISSED)
+    }
+    LaunchedEffect(Unit) {
+        com.cairn.app.telephony.MissedCallNotifier.clear(context)
+    }
     fun deleteWithUndo(call: CallSummary) {
-        viewModel.deleteCall(call.id) { entity ->
-            scope.launch {
-                val result = snackbar.showSnackbar(
-                    message = "Deleted call with ${call.displayName}",
-                    actionLabel = "Undo",
-                    duration = SnackbarDuration.Short
-                )
-                if (result == SnackbarResult.ActionPerformed && entity != null) {
-                    viewModel.restoreCall(entity)
+        if (call.groupCount > 1) {
+            // Swipe/long-press delete removes the whole catalog group;
+            // the snackbar says so and Undo restores every row.
+            viewModel.deleteGroup(call.groupKey) { entities ->
+                scope.launch {
+                    val result = snackbar.showSnackbar(
+                        message = "Deleted ${entities.size} calls with " +
+                            call.displayName,
+                        actionLabel = "Undo",
+                        duration = SnackbarDuration.Short
+                    )
+                    if (result == SnackbarResult.ActionPerformed &&
+                        entities.isNotEmpty()
+                    ) {
+                        viewModel.restoreCalls(entities)
+                    }
+                }
+            }
+        } else {
+            viewModel.deleteCall(call.id) { entity ->
+                scope.launch {
+                    val result = snackbar.showSnackbar(
+                        message = "Deleted call with ${call.displayName}",
+                        actionLabel = "Undo",
+                        duration = SnackbarDuration.Short
+                    )
+                    if (result == SnackbarResult.ActionPerformed && entity != null) {
+                        viewModel.restoreCall(entity)
+                    }
                 }
             }
         }
@@ -334,7 +370,7 @@ fun TimelineScreen(
                                             onCall = {
                                                 launchCall(call.rawNumber, call.contactId)
                                             },
-                                            onInfo = { onOpenCall(call.id) },
+                                            onOpen = { onOpenCall(call.id) },
                                             onLongPress = {
                                                 haptics.performHapticFeedback(
                                                     HapticFeedbackType.LongPress
@@ -466,9 +502,14 @@ fun TimelineScreen(
                             maxLines = 1, overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            call.rawNumber,
+                            if (call.groupCount > 1) {
+                                "${call.rawNumber} · ${call.groupCount} calls"
+                            } else {
+                                call.rawNumber
+                            },
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -507,9 +548,21 @@ fun TimelineScreen(
                         CallActions.openWhatsApp(context, call.rawNumber)
                     }
                 }
-                SheetOption(Icons.Filled.Delete, "Delete", danger = true) {
+                SheetOption(
+                    Icons.Filled.Delete,
+                    if (call.groupCount > 1) {
+                        "Delete all ${call.groupCount} calls"
+                    } else {
+                        "Delete"
+                    },
+                    danger = true
+                ) {
                     dismiss()
-                    deleteWithUndo(call)
+                    if (call.groupCount > 1) {
+                        confirmDeleteGroup = call
+                    } else {
+                        deleteWithUndo(call)
+                    }
                 }
                 // Cairn extras.
                 call.contactId?.let { contactId ->
@@ -554,6 +607,32 @@ fun TimelineScreen(
                 }
             }
         }
+    }
+
+    // ---- Delete-group confirmation (count stated, never a surprise) ----
+    confirmDeleteGroup?.let { call ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmDeleteGroup = null },
+            title = { Text("Delete ${call.groupCount} calls?") },
+            text = {
+                Text(
+                    "Every archived call with ${call.displayName} " +
+                        "(${call.rawNumber}) will be removed from Recents. " +
+                        "You can undo right after."
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    confirmDeleteGroup = null
+                    deleteWithUndo(call)
+                }) { Text("Delete all", color = CairnColors.danger) }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = { confirmDeleteGroup = null }
+                ) { Text("Cancel") }
+            }
+        )
     }
 
     // ---- Add-to-existing-contact picker ----
@@ -664,7 +743,7 @@ private fun RecentRow(
     call: CallSummary,
     blocked: Boolean,
     onCall: () -> Unit,
-    onInfo: () -> Unit,
+    onOpen: () -> Unit,
     onLongPress: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier
@@ -746,7 +825,7 @@ private fun RecentRow(
                 .combinedClickable(
                     interactionSource = interaction,
                     indication = null,
-                    onClick = onCall,
+                    onClick = onOpen,
                     onLongClick = onLongPress
                 )
                 .padding(start = 20.dp, end = 8.dp, top = 10.dp, bottom = 10.dp)
@@ -764,14 +843,42 @@ private fun RecentRow(
             )
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Text(
-                    call.displayName,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = if (missed) CairnColors.danger
-                    else MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        call.displayName,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = if (missed) CairnColors.danger
+                        else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    com.cairn.app.domain.RecentsGrouping
+                        .countLabel(call.groupCount)?.let { label ->
+                            Spacer(Modifier.width(7.dp))
+                            Box(
+                                Modifier.background(
+                                    if (missed) {
+                                        CairnColors.danger.copy(alpha = 0.16f)
+                                    } else {
+                                        MaterialTheme.colorScheme.primary
+                                            .copy(alpha = 0.16f)
+                                    },
+                                    CircleShape
+                                ).padding(horizontal = 7.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    label,
+                                    fontSize = 12.sp,
+                                    lineHeight = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (missed) CairnColors.danger
+                                    else MaterialTheme.colorScheme.primary,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                }
                 Spacer(Modifier.height(3.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -803,6 +910,9 @@ private fun RecentRow(
                             )
                             if (call.isFavorite) append(" · Favorite")
                             if (blocked) append(" · Blocked")
+                            if (!missed && call.missedCount > 0) {
+                                append(" · ${call.missedCount} missed")
+                            }
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = if (blocked) CairnColors.danger
@@ -817,7 +927,7 @@ private fun RecentRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Box(
-                Modifier.size(44.dp).clip(CircleShape).clickable(onClick = onInfo),
+                Modifier.size(44.dp).clip(CircleShape).clickable(onClick = onOpen),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(

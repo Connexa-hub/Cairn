@@ -308,7 +308,7 @@ fun HomeScreen(
                     val header = PhoneGrouping.historyHeader(call.timestampEpoch, today, zone)
                     val showHeader = header != lastHeader
                     lastHeader = header
-                    item(key = "call-${call.id}") {
+                    item(key = if (call.groupCount > 1) "group-${call.groupKey}" else "call-${call.id}") {
                         Column {
                             if (showHeader) {
                                 Text(
@@ -325,6 +325,7 @@ fun HomeScreen(
                                 timestampEpoch = call.timestampEpoch,
                                 durationSeconds = call.durationSeconds,
                                 photoUri = call.photoUri,
+                                groupCount = call.groupCount,
                                 onCall = {
                                     if (call.rawNumber.isNotBlank()) {
                                         launchCall(call.rawNumber, call.contactId)
@@ -839,6 +840,7 @@ private fun RecentActivityRow(
     timestampEpoch: Long,
     durationSeconds: Int,
     photoUri: String?,
+    groupCount: Int = 1,
     onCall: () -> Unit,
     onOpenDetail: () -> Unit
 ) {
@@ -877,6 +879,7 @@ private fun RecentActivityRow(
                         append(callTypeLabel(type))
                         append(" · "); append(PhoneGrouping.formatCallTime(timestampEpoch))
                         if (duration.isNotEmpty()) { append(" · "); append(duration) }
+                        if (groupCount > 1) { append(" · ×"); append(groupCount) }
                         if (number.isNotBlank() && number != name) { append(" · "); append(number) }
                     },
                     style = MaterialTheme.typography.bodyMedium,

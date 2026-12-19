@@ -71,6 +71,16 @@ class CairnInCallService : InCallService() {
     // notification is what made the old banner keep re-alerting.
     private var lastNotificationSignature: String? = null
 
+    // Missed-call tracking (v1.5.2): calls that rang and were never
+    // answered get Cairn's own missed-call notification when they end.
+    private data class MissedCandidate(
+        var number: String? = null,
+        var displayName: String? = null,
+        var wasRinging: Boolean = false,
+        var wasAnswered: Boolean = false
+    )
+    private val missedCandidates = mutableMapOf<Call, MissedCandidate>()
+
     // Cached PhoneLookup result per number (name + photo) for the banner.
     private var cachedCallerNumber: String? = null
     private var cachedCallerName: String? = null
@@ -149,6 +159,7 @@ class CairnInCallService : InCallService() {
         }.getOrNull()
         if (!BlockedNumbers.isBlocked(number, prefs.blockedNumbers)) return false
         runCatching { call.reject(false, null) }
+        missedCandidates.remove(call)
         stopFlash()
         // No notification cancel here: a different (active) call may own
         // the notification; syncUiAndNotification reconciles it.
@@ -158,8 +169,46 @@ class CairnInCallService : InCallService() {
     override fun onCallRemoved(call: Call) {
         super.onCallRemoved(call)
         launchedFor.remove(call)
+        // Snapshot before removal carries the disconnect cause.
+        val snapshot = CallManager.calls.value.firstOrNull { it.call == call }
+        val candidate = missedCandidates.remove(call)
         CallManager.onCallRemoved(call)
+        if (candidate != null && snapshot != null &&
+            CallScreenLogic.isMissedCall(
+                wasIncomingRinging = candidate.wasRinging,
+                wasAnswered = candidate.wasAnswered,
+                disconnectCauseCode = snapshot.disconnectCauseCode
+            )
+        ) {
+            val (name, _) = callerIdentity(snapshot)
+            MissedCallNotifier.post(
+                this,
+                MissedCallNotifier.MissedEntry(
+                    number = candidate.number ?: snapshot.number,
+                    displayName = name ?: candidate.displayName,
+                    atMillis = System.currentTimeMillis()
+                )
+            )
+        }
         syncUiAndNotification()
+    }
+
+    /** Track ringing/answered per call for missed-call detection. */
+    private fun trackMissedCandidates() {
+        for (snapshot in CallManager.calls.value) {
+            if (!snapshot.isIncoming) continue
+            val candidate = missedCandidates.getOrPut(snapshot.call) {
+                MissedCandidate()
+            }
+            if (snapshot.number != null) candidate.number = snapshot.number
+            if (snapshot.displayName != null) {
+                candidate.displayName = snapshot.displayName
+            }
+            if (snapshot.isRinging) candidate.wasRinging = true
+            if (snapshot.isActive || snapshot.isOnHold) {
+                candidate.wasAnswered = true
+            }
+        }
     }
 
     override fun onCallAudioStateChanged(audioState: CallAudioState?) {
@@ -178,6 +227,7 @@ class CairnInCallService : InCallService() {
     }
 
     private fun syncUiAndNotification() {
+        trackMissedCandidates()
         val primary = CallManager.primary()
         // Auto-record: start when a call becomes ACTIVE (never while
         // ringing/dialing), stop/save when it ends. Manual recording from

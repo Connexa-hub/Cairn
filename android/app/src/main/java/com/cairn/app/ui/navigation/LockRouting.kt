@@ -27,6 +27,8 @@ object LockRouting {
         val trimmed = route?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         val pattern = when {
             trimmed == Routes.DIALER || trimmed.startsWith("dialer?") -> Routes.DIALER
+            trimmed == Routes.TIMELINE || trimmed.startsWith("timeline?") ||
+                trimmed == "timeline" -> Routes.TIMELINE
             else -> trimmed.substringBefore('?')
         }
         return trimmed.takeIf { pattern in EXTERNAL_ROUTE_PATTERNS }

@@ -79,7 +79,7 @@ object Routes {
     const val SEARCH = "search"
     const val CONTACTS = "contacts"
     const val CONTACT_DETAIL = "contact/{contactId}"
-    const val TIMELINE = "timeline"
+    const val TIMELINE = "timeline?dialpad={dialpad}&missed={missed}"
     const val CALL_DETAIL = "call/{callId}"
     const val DASHBOARD = "dashboard"
     const val FAVORITES = "favorites"
@@ -94,6 +94,10 @@ object Routes {
     const val CALL_SETTINGS = "call_settings"
     const val CONTACTS_SETTINGS = "contacts_settings"
     const val EDITOR = "editor?contactId={contactId}&number={number}"
+
+    /** Recents, optionally with dialpad up (Phone entry) or Missed tab. */
+    fun timeline(dialpad: Boolean = false, missed: Boolean = false) =
+        "timeline?dialpad=$dialpad&missed=$missed"
 
     fun contactDetail(id: Long) = "contact/$id"
     fun callDetail(id: Long) = "call/$id"
@@ -113,7 +117,7 @@ object Routes {
         "contacts" -> CONTACTS
         "home" -> HOME
         "dialpad" -> dialer()
-        else -> TIMELINE // "recents" and anything unrecognised
+        else -> timeline() // "recents" and anything unrecognised
     }
 }
 
@@ -154,7 +158,9 @@ fun CairnNavHost(
     navController: NavHostController = rememberNavController(),
     viewModel: CairnNavViewModel = hiltViewModel(),
     /** Route requested by an external intent (dialer/widget), if any. */
-    initialRoute: String? = null
+    initialRoute: String? = null,
+    /** Bumps on every external intent so repeat taps re-navigate. */
+    initialRouteNonce: Int = 0
 ) {
     val preferences by viewModel.preferences
         .collectAsStateWithLifecycle(initialValue = null)
@@ -171,6 +177,7 @@ fun CairnNavHost(
     }
     var pendingRoute by rememberSaveable { mutableStateOf<String?>(null) }
     var handledExternalRoute by rememberSaveable { mutableStateOf<String?>(null) }
+    val externalRouteKey = externalRoute?.let { "$it#$initialRouteNonce" }
     // True when LOCK was pushed over an existing stack (auto-lock / Lock
     // now): unlocking pops back to where the user was instead of
     // navigating to the start route.
@@ -190,7 +197,7 @@ fun CairnNavHost(
             pendingRoute = externalRoute
             lockReturnsToPrevious = false
         }
-        handledExternalRoute = externalRoute
+        handledExternalRoute = externalRouteKey
         navController.navigate(destination) {
             popUpTo(Routes.SPLASH) { inclusive = true }
             launchSingleTop = true
@@ -198,20 +205,20 @@ fun CairnNavHost(
     }
 
     // External intents arriving while already running (onNewIntent).
-    LaunchedEffect(externalRoute, currentRoute, preferences) {
+    LaunchedEffect(externalRouteKey, currentRoute, preferences) {
         val route = externalRoute ?: return@LaunchedEffect
-        if (route == handledExternalRoute) return@LaunchedEffect
+        if (externalRouteKey == handledExternalRoute) return@LaunchedEffect
         val current = currentRoute ?: return@LaunchedEffect
         if (current == Routes.SPLASH) return@LaunchedEffect // cold start handles it
         val prefs = preferences ?: return@LaunchedEffect
-        handledExternalRoute = route
+        handledExternalRoute = externalRouteKey
         when {
             // Locked (or still in first-run): stash, never navigate past
             // the gate. Honoured after unlock / after first run.
             LockRouting.shouldStashWarmIntent(current, prefs.lockEnabled) ||
                 current == Routes.ONBOARDING || current == Routes.PERMISSIONS ->
                 pendingRoute = route
-            current != route -> navController.navigateSingleTop(route)
+            else -> navController.navigateSingleTop(route)
         }
     }
 
@@ -361,7 +368,7 @@ fun CairnNavHost(
                 HomeScreen(
                     onOpenSearch = { navController.navigateSingleTop(Routes.SEARCH) },
                     onOpenContacts = { navController.navigateTab(Routes.CONTACTS) },
-                    onOpenTimeline = { navController.navigateTab(Routes.TIMELINE) },
+                    onOpenTimeline = { navController.navigateTab(Routes.timeline()) },
                     onOpenDashboard = { navController.navigateTab(Routes.DASHBOARD) },
                     onOpenFavorites = { navController.navigateSingleTop(Routes.FAVORITES) },
                     onOpenBackup = { navController.navigateSingleTop(Routes.BACKUP) },
@@ -385,8 +392,20 @@ fun CairnNavHost(
                 )
             }
 
-            composable(Routes.TIMELINE) {
+            composable(
+                Routes.TIMELINE,
+                arguments = listOf(
+                    navArgument("dialpad") {
+                        type = NavType.BoolType; defaultValue = false
+                    },
+                    navArgument("missed") {
+                        type = NavType.BoolType; defaultValue = false
+                    }
+                )
+            ) { entry ->
                 TimelineScreen(
+                    initialDialpad = entry.arguments?.getBoolean("dialpad") ?: false,
+                    initialMissed = entry.arguments?.getBoolean("missed") ?: false,
                     onOpenCall = { id -> navController.navigateSingleTop(Routes.callDetail(id)) },
                     onOpenContact = { id -> navController.navigateSingleTop(Routes.contactDetail(id)) },
                     onOpenSearch = { navController.navigateSingleTop(Routes.SEARCH) },
@@ -571,7 +590,7 @@ fun CairnNavHost(
                 recentsDialpadVisible = recentsDialpadVisible,
                 onRecents = {
                     if (currentRoute != Routes.TIMELINE) recentsDialpadVisible = false
-                    navController.navigateTab(Routes.TIMELINE)
+                    navController.navigateTab(Routes.timeline())
                 },
                 onContacts = {
                     recentsDialpadVisible = false

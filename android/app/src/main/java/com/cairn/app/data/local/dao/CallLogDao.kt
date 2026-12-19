@@ -157,7 +157,11 @@ interface CallLogDao {
                c.displayName AS contactDisplayName, c.photoUri AS photoUri,
                cl.simSlot AS simSlot, cl.simLabel AS simLabel,
                (SELECT p.label FROM phone_numbers p WHERE p.contactId = cl.contactId ORDER BY p.id ASC LIMIT 1) AS contactLabel,
-               COALESCE(c.isFavorite, 0) AS isFavorite
+               COALESCE(c.isFavorite, 0) AS isFavorite,
+               cl.normalizedNumber AS normalizedNumber,
+               cl.normalizedNumber AS groupKey,
+               1 AS groupCount,
+               CASE WHEN cl.callType IN ('MISSED', 'REJECTED') THEN 1 ELSE 0 END AS missedCount
         FROM call_logs cl LEFT JOIN contacts c ON c.id = cl.contactId
         ORDER BY cl.timestampEpoch DESC, cl.id DESC
     """)
@@ -171,7 +175,11 @@ interface CallLogDao {
                c.displayName AS contactDisplayName, c.photoUri AS photoUri,
                cl.simSlot AS simSlot, cl.simLabel AS simLabel,
                (SELECT p.label FROM phone_numbers p WHERE p.contactId = cl.contactId ORDER BY p.id ASC LIMIT 1) AS contactLabel,
-               COALESCE(c.isFavorite, 0) AS isFavorite
+               COALESCE(c.isFavorite, 0) AS isFavorite,
+               cl.normalizedNumber AS normalizedNumber,
+               cl.normalizedNumber AS groupKey,
+               1 AS groupCount,
+               CASE WHEN cl.callType IN ('MISSED', 'REJECTED') THEN 1 ELSE 0 END AS missedCount
         FROM call_logs cl LEFT JOIN contacts c ON c.id = cl.contactId
         WHERE cl.callType = :type
         ORDER BY cl.timestampEpoch DESC, cl.id DESC
@@ -186,7 +194,11 @@ interface CallLogDao {
                c.displayName AS contactDisplayName, c.photoUri AS photoUri,
                cl.simSlot AS simSlot, cl.simLabel AS simLabel,
                (SELECT p.label FROM phone_numbers p WHERE p.contactId = cl.contactId ORDER BY p.id ASC LIMIT 1) AS contactLabel,
-               COALESCE(c.isFavorite, 0) AS isFavorite
+               COALESCE(c.isFavorite, 0) AS isFavorite,
+               cl.normalizedNumber AS normalizedNumber,
+               cl.normalizedNumber AS groupKey,
+               1 AS groupCount,
+               CASE WHEN cl.callType IN ('MISSED', 'REJECTED') THEN 1 ELSE 0 END AS missedCount
         FROM call_logs cl LEFT JOIN contacts c ON c.id = cl.contactId
         ORDER BY cl.timestampEpoch DESC, cl.id DESC LIMIT :limit
     """)
@@ -200,7 +212,11 @@ interface CallLogDao {
                c.displayName AS contactDisplayName, c.photoUri AS photoUri,
                cl.simSlot AS simSlot, cl.simLabel AS simLabel,
                (SELECT p.label FROM phone_numbers p WHERE p.contactId = cl.contactId ORDER BY p.id ASC LIMIT 1) AS contactLabel,
-               COALESCE(c.isFavorite, 0) AS isFavorite
+               COALESCE(c.isFavorite, 0) AS isFavorite,
+               cl.normalizedNumber AS normalizedNumber,
+               cl.normalizedNumber AS groupKey,
+               1 AS groupCount,
+               CASE WHEN cl.callType IN ('MISSED', 'REJECTED') THEN 1 ELSE 0 END AS missedCount
         FROM call_logs cl LEFT JOIN contacts c ON c.id = cl.contactId
         WHERE cl.callType IN ('MISSED', 'REJECTED')
         ORDER BY cl.timestampEpoch DESC, cl.id DESC
@@ -209,7 +225,125 @@ interface CallLogDao {
 
     @Query("SELECT COUNT(*) FROM call_logs WHERE callType IN ('MISSED','REJECTED') AND timestampEpoch >= :sinceEpoch")
     fun observeMissedCountSince(sinceEpoch: Long): Flow<Int>
+
+    // ---- 1.5.2 grouped Recents: one row per number with a count ----
+    // The group-key CASE mirrors RecentsGrouping.canonicalKey: Nigerian
+    // +234/00234/234/0 forms and the bare 10-digit national form are one
+    // number; withheld/private numbers catalog together. Grouping runs
+    // in SQL (GROUP BY + MAX(timestamp) bare-column row = latest call)
+    // so paging never loads the whole archive into the UI.
+
+    @Query(GROUPED_SUMMARIES_ALL)
+    fun pagingGroupedSummaries(): PagingSource<Int, CallSummary>
+
+    @Query(GROUPED_SUMMARIES_MISSED)
+    fun pagingGroupedSummariesMissed(): PagingSource<Int, CallSummary>
+
+    @Query(GROUPED_SUMMARIES_ALL_LIMIT)
+    fun observeGroupedRecentSummaries(limit: Int): Flow<List<CallSummary>>
+
+    /** Every archived call for one group, newest first (call-detail history). */
+    @Query("SELECT * FROM call_logs WHERE " + GROUP_KEY_PLAIN + " = :groupKey ORDER BY timestampEpoch DESC, id DESC")
+    fun observeGroupCalls(groupKey: String): Flow<List<CallLogEntity>>
+
+    @Query("SELECT * FROM call_logs WHERE " + GROUP_KEY_PLAIN + " = :groupKey ORDER BY timestampEpoch DESC, id DESC")
+    suspend fun getGroupCalls(groupKey: String): List<CallLogEntity>
+
+    /** Delete a whole catalog group from the archive (undo restores the rows). */
+    @Query("DELETE FROM call_logs WHERE " + GROUP_KEY_PLAIN + " = :groupKey")
+    suspend fun deleteGroup(groupKey: String): Int
+
+    /** Undo path for group delete: restores the exact archived rows. */
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun restoreAll(calls: List<CallLogEntity>)
 }
+
+/** Canonical group key for a call_logs row aliased `cl`. */
+private const val GROUP_KEY_CL = """
+    CASE
+        WHEN cl.normalizedNumber IS NULL OR cl.normalizedNumber = ''
+            OR cl.normalizedNumber IN ('-1', '-2')
+            OR lower(trim(cl.rawNumber)) IN
+                ('', '-1', '-2', 'unknown', 'private', 'withheld',
+                 'anonymous', 'restricted', 'unknown number', 'private number')
+            THEN 'withheld'
+        WHEN cl.normalizedNumber LIKE '00234%' AND length(cl.normalizedNumber) = 15
+            THEN '0' || substr(cl.normalizedNumber, 6)
+        WHEN cl.normalizedNumber LIKE '+234%' AND length(cl.normalizedNumber) = 14
+            THEN '0' || substr(cl.normalizedNumber, 5)
+        WHEN cl.normalizedNumber LIKE '234%' AND length(cl.normalizedNumber) = 13
+            THEN '0' || substr(cl.normalizedNumber, 4)
+        WHEN length(cl.normalizedNumber) = 10
+            AND substr(cl.normalizedNumber, 1, 1) IN ('7', '8', '9')
+            THEN '0' || cl.normalizedNumber
+        WHEN cl.normalizedNumber LIKE '00%' AND length(cl.normalizedNumber) > 4
+            THEN substr(cl.normalizedNumber, 3)
+        ELSE replace(cl.normalizedNumber, '+', '')
+    END
+"""
+
+/** Same key for an unaliased call_logs row (detail/delete queries). */
+private const val GROUP_KEY_PLAIN = """
+    CASE
+        WHEN normalizedNumber IS NULL OR normalizedNumber = ''
+            OR normalizedNumber IN ('-1', '-2')
+            OR lower(trim(rawNumber)) IN
+                ('', '-1', '-2', 'unknown', 'private', 'withheld',
+                 'anonymous', 'restricted', 'unknown number', 'private number')
+            THEN 'withheld'
+        WHEN normalizedNumber LIKE '00234%' AND length(normalizedNumber) = 15
+            THEN '0' || substr(normalizedNumber, 6)
+        WHEN normalizedNumber LIKE '+234%' AND length(normalizedNumber) = 14
+            THEN '0' || substr(normalizedNumber, 5)
+        WHEN normalizedNumber LIKE '234%' AND length(normalizedNumber) = 13
+            THEN '0' || substr(normalizedNumber, 4)
+        WHEN length(normalizedNumber) = 10
+            AND substr(normalizedNumber, 1, 1) IN ('7', '8', '9')
+            THEN '0' || normalizedNumber
+        WHEN normalizedNumber LIKE '00%' AND length(normalizedNumber) > 4
+            THEN substr(normalizedNumber, 3)
+        ELSE replace(normalizedNumber, '+', '')
+    END
+"""
+
+private const val GROUPED_SELECT = """
+    SELECT latest.id AS id, latest.contactId AS contactId,
+           latest.rawNumber AS rawNumber, latest.callType AS callType,
+           latest.timestampEpoch AS timestampEpoch,
+           latest.durationSeconds AS durationSeconds,
+           latest.contactNameSnapshot AS contactNameSnapshot,
+           c.displayName AS contactDisplayName, c.photoUri AS photoUri,
+           latest.simSlot AS simSlot, latest.simLabel AS simLabel,
+           (SELECT p.label FROM phone_numbers p
+             WHERE p.contactId = latest.contactId ORDER BY p.id ASC LIMIT 1)
+               AS contactLabel,
+           COALESCE(c.isFavorite, 0) AS isFavorite,
+           latest.normalizedNumber AS normalizedNumber,
+           latest.groupKey AS groupKey,
+           latest.groupCount AS groupCount,
+           latest.missedCount AS missedCount
+    FROM (
+        SELECT cl.*, COUNT(*) AS groupCount,
+               SUM(CASE WHEN cl.callType IN ('MISSED', 'REJECTED')
+                        THEN 1 ELSE 0 END) AS missedCount,
+               MAX(cl.timestampEpoch) AS latestEpoch,
+               (""" + GROUP_KEY_CL + """) AS groupKey
+        FROM call_logs cl
+"""
+
+private const val GROUPED_TAIL = """
+        GROUP BY groupKey
+    ) latest LEFT JOIN contacts c ON c.id = latest.contactId
+    ORDER BY latest.timestampEpoch DESC, latest.id DESC
+"""
+
+private const val GROUPED_SUMMARIES_ALL = GROUPED_SELECT + GROUPED_TAIL
+
+private const val GROUPED_SUMMARIES_MISSED = GROUPED_SELECT +
+    " WHERE cl.callType IN ('MISSED', 'REJECTED') " + GROUPED_TAIL
+
+private const val GROUPED_SUMMARIES_ALL_LIMIT =
+    GROUPED_SELECT + GROUPED_TAIL + " LIMIT :limit"
 
 data class CallSummary(
     val id: Long,
@@ -224,7 +358,14 @@ data class CallSummary(
     val isFavorite: Boolean,
     val simSlot: Int? = null,
     val simLabel: String? = null,
-    val contactLabel: String? = null
+    val contactLabel: String? = null,
+    val normalizedNumber: String = "",
+    /** Canonical Recents group key (see RecentsGrouping); raw normalized when ungrouped. */
+    val groupKey: String = "",
+    /** Calls cataloged into this row (1 = single call, no count chip). */
+    val groupCount: Int = 1,
+    /** Missed/rejected calls inside the group, for the row's missed indicator. */
+    val missedCount: Int = 0
 ) {
     val displayName: String
         get() = contactDisplayName?.takeIf { it.isNotBlank() }

@@ -3,6 +3,7 @@ package com.cairn.app.telephony
 import android.os.Build
 import android.telecom.Call
 import android.telecom.CallAudioState
+import android.telecom.DisconnectCause
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -32,6 +33,7 @@ object CallManager {
         val isConference: Boolean,
         val conferenceableCount: Int,
         val disconnectCause: String?,
+        val disconnectCauseCode: Int = DisconnectCause.UNKNOWN,
         /** Telecom account id for the SIM badge; match via [SimSelection]. */
         val accountHandleId: String? = null
     ) {
@@ -180,6 +182,9 @@ object CallManager {
                 runCatching { details?.disconnectCause?.label?.toString() }.getOrNull()
                     ?.takeIf { it.isNotBlank() }
             } else null,
+            disconnectCauseCode = runCatching {
+                details?.disconnectCause?.code
+            }.getOrNull() ?: DisconnectCause.UNKNOWN,
             accountHandleId = runCatching { details?.accountHandle?.id }.getOrNull()
         )
     }

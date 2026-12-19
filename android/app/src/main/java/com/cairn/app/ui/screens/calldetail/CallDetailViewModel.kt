@@ -30,6 +30,39 @@ class CallDetailViewModel @Inject constructor(
         if (contactId == null) flowOf(null) else contactRepository.contact(contactId)
     }
 
+    /**
+     * Every archived call for this number's Recents group (v1.5.2),
+     * newest first — the catalog behind the ×N Recents row.
+     */
+    val groupCalls: Flow<List<com.cairn.app.data.local.entity.CallLogEntity>> =
+        call.flatMapLatest { entity ->
+            if (entity == null) {
+                flowOf(emptyList())
+            } else {
+                callLogDao.observeGroupCalls(
+                    com.cairn.app.domain.RecentsGrouping
+                        .canonicalKey(entity.rawNumber)
+                )
+            }
+        }
+
+    /** Delete one call from the group history. */
+    fun deleteCall(id: Long) = viewModelScope.launch {
+        callLogDao.deleteById(id)
+    }
+
+    /** Delete the whole group; [onDone] runs after (screen goes back). */
+    fun deleteGroup(onDone: () -> Unit) = viewModelScope.launch {
+        val entity = callLogDao.getById(callId)
+        if (entity != null) {
+            callLogDao.deleteGroup(
+                com.cairn.app.domain.RecentsGrouping
+                    .canonicalKey(entity.rawNumber)
+            )
+        }
+        onDone()
+    }
+
     /** Contacts for the "Add to existing contact" picker. */
     val contacts: Flow<List<ContactEntity>> = contactRepository.allContacts()
 

@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Cairn</string>
+    <string name="phone_app_name">Phone</string>
     <string name="widget_label">Cairn quick dial</string>
     <string name="widget_description">Call favorites fast, or jump to the dialer and search.</string>
     <string name="call_notification_channel">Incoming calls</string>

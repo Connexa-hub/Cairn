@@ -67,6 +67,10 @@ data class CairnPreferences(
     val startRoute: String = "recents",
     /** Recent search queries, most recent first, capped at 12. */
     val searchHistory: List<String> = emptyList(),
+    /** Recents catalogs repeated calls from one number into one row (v1.5.2). */
+    val groupRepeatedCalls: Boolean = true,
+    /** Separate "Phone" launcher entry beside Cairn (v1.5.2). */
+    val showPhoneIcon: Boolean = true,
     val authEmail: String? = null,
     val lastArchivedCallTimestamp: Long = 0L
 )
@@ -109,6 +113,8 @@ class PreferencesRepository @Inject constructor(
             customAvatarPath = p[CUSTOM_AVATAR_PATH],
             startRoute = p[START_ROUTE] ?: "recents",
             searchHistory = decodeSearchHistory(p[SEARCH_HISTORY]),
+            groupRepeatedCalls = p[GROUP_REPEATED_CALLS] ?: true,
+            showPhoneIcon = p[SHOW_PHONE_ICON] ?: true,
             authEmail = p[AUTH_EMAIL],
             lastArchivedCallTimestamp = p[LAST_ARCHIVED] ?: 0L
         )
@@ -148,6 +154,8 @@ class PreferencesRepository @Inject constructor(
     suspend fun setCallerIdDisplay(value: String) = edit { it[CALLER_ID_DISPLAY] = value }
     suspend fun setVibrateOnCall(on: Boolean) = edit { it[VIBRATE_ON_CALL] = on }
     suspend fun setStartRoute(route: String) = edit { it[START_ROUTE] = route }
+    suspend fun setGroupRepeatedCalls(on: Boolean) = edit { it[GROUP_REPEATED_CALLS] = on }
+    suspend fun setShowPhoneIcon(on: Boolean) = edit { it[SHOW_PHONE_ICON] = on }
     suspend fun setProfileName(name: String) = edit { it[PROFILE_NAME] = name.trim() }
     suspend fun setAvatarStyle(style: String) = edit { it[AVATAR_STYLE] = style }
     suspend fun setCustomAvatarPath(path: String?) = edit {
@@ -207,6 +215,8 @@ class PreferencesRepository @Inject constructor(
         put("hideDuplicates", prefs.hideDuplicates)
         put("contactsToDisplay", prefs.contactsToDisplay)
         put("blockedNumbers", prefs.blockedNumbers.joinToString("\n"))
+        put("groupRepeatedCalls", prefs.groupRepeatedCalls)
+        put("showPhoneIcon", prefs.showPhoneIcon)
         put("lockEnabled", prefs.lockEnabled)
         put("autoLockMinutes", prefs.autoLockMinutes)
     }.toString()
@@ -240,6 +250,8 @@ class PreferencesRepository @Inject constructor(
             str("blockedNumbers")?.let {
                 prefs[BLOCKED_NUMBERS] = it.split("\n").filter { n -> n.isNotBlank() }.toSet()
             }
+            bool("groupRepeatedCalls")?.let { prefs[GROUP_REPEATED_CALLS] = it }
+            bool("showPhoneIcon")?.let { prefs[SHOW_PHONE_ICON] = it }
             bool("lockEnabled")?.let { prefs[LOCK_ENABLED] = it }
             (obj["autoLockMinutes"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()?.let {
                 prefs[AUTO_LOCK_MINUTES] = it
@@ -313,5 +325,7 @@ class PreferencesRepository @Inject constructor(
         private val AUTH_TOKEN = stringPreferencesKey("auth_token")
         private val AUTH_EMAIL = stringPreferencesKey("auth_email")
         private val LAST_ARCHIVED = longPreferencesKey("last_archived_call_timestamp")
+        private val GROUP_REPEATED_CALLS = booleanPreferencesKey("group_repeated_calls")
+        private val SHOW_PHONE_ICON = booleanPreferencesKey("show_phone_icon")
     }
 }

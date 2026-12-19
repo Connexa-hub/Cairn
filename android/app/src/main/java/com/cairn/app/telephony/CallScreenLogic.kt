@@ -1,6 +1,7 @@
 package com.cairn.app.telephony
 
 import android.telecom.CallAudioState
+import android.telecom.DisconnectCause
 
 /**
  * Pure decision logic for the call screen, kept free of Android runtime
@@ -160,5 +161,22 @@ object CallScreenLogic {
             add(CONTROL_END)
             add(CONTROL_KEYPAD)
         }
+    }
+
+    /**
+     * Was this call missed (v1.5.2 missed-call notification)? It rang,
+     * was never answered, and the user did not reject it themselves.
+     * Blocked numbers are rejected by Cairn before surfacing and must
+     * never post a missed notification either — the service excludes
+     * them before calling this.
+     */
+    fun isMissedCall(
+        wasIncomingRinging: Boolean,
+        wasAnswered: Boolean,
+        disconnectCauseCode: Int
+    ): Boolean {
+        if (!wasIncomingRinging || wasAnswered) return false
+        return disconnectCauseCode != DisconnectCause.REJECTED &&
+            disconnectCauseCode != DisconnectCause.LOCAL
     }
 }

@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
@@ -132,6 +133,16 @@ class CallSettingsViewModel @Inject constructor(
     fun setCallerIdDisplay(value: String) = set { preferencesRepository.setCallerIdDisplay(value) }
     fun setVibrateOnCall(on: Boolean) = set { preferencesRepository.setVibrateOnCall(on) }
     fun setStartRoute(route: String) = set { preferencesRepository.setStartRoute(route) }
+    fun setGroupRepeatedCalls(on: Boolean) =
+        set { preferencesRepository.setGroupRepeatedCalls(on) }
+    fun setShowPhoneIcon(context: Context, on: Boolean) = set {
+        preferencesRepository.setShowPhoneIcon(on)
+        com.cairn.app.LauncherIcons.sync(
+            context,
+            preferencesRepository.current().accentColorArgb,
+            on
+        )
+    }
 
     fun importWallpaper(context: Context, uri: Uri) {
         viewModelScope.launch {
@@ -368,6 +379,41 @@ fun CallSettingsScreen(
                         else -> "Recents"
                     }
                 ) { startRoutePickerOpen = true }
+                SettingsDivider()
+                SettingsToggleRow(
+                    icon = Icons.Default.History,
+                    title = "Group repeated calls",
+                    subtitle = if (preferences.groupRepeatedCalls) {
+                        "On — one Recents row per number, with a count"
+                    } else {
+                        "Off — every call listed separately"
+                    },
+                    checked = preferences.groupRepeatedCalls,
+                    onCheckedChange = viewModel::setGroupRepeatedCalls,
+                    explanation = "When the same number calls again and again, " +
+                        "Recents catalogs them into one row showing how many " +
+                        "times (×2, ×3, ×10…). Tap the row to see every call. " +
+                        "Turn this off to list each call on its own line."
+                )
+                SettingsDivider()
+                SettingsToggleRow(
+                    icon = Icons.Default.PhoneAndroid,
+                    title = "Phone icon on home screen",
+                    subtitle = if (preferences.showPhoneIcon) {
+                        "On — separate Phone entry beside Cairn"
+                    } else {
+                        "Off — only the Cairn icon"
+                    },
+                    checked = preferences.showPhoneIcon,
+                    onCheckedChange = { on ->
+                        viewModel.setShowPhoneIcon(context, on)
+                    },
+                    explanation = "Cairn is one package with two home-screen " +
+                        "entries: Cairn for contacts and your archive, and " +
+                        "Phone for the dialer (Recents with the dialpad), " +
+                        "ready for your home button or dock. Turn this off " +
+                        "to hide the Phone entry; Cairn stays your phone app."
+                )
             }
         }
 

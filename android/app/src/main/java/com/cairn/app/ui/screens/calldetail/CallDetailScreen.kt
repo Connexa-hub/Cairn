@@ -93,6 +93,9 @@ fun CallDetailScreen(
     viewModel: CallDetailViewModel = hiltViewModel()
 ) {
     val call by viewModel.call.collectAsStateWithLifecycle(initialValue = null)
+    val groupCalls by viewModel.groupCalls
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+    var confirmDeleteGroup by remember { mutableStateOf(false) }
     val contact by viewModel.contact.collectAsStateWithLifecycle(initialValue = null)
     val allContacts by viewModel.contacts.collectAsStateWithLifecycle(initialValue = emptyList())
     var showContactPicker by remember { mutableStateOf(false) }
@@ -195,6 +198,15 @@ fun CallDetailScreen(
                             )
                         }
                     }
+                }
+
+                if (groupCalls.size > 1) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "${groupCalls.size} calls with this number",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
 
                 Spacer(Modifier.height(22.dp))
@@ -319,6 +331,101 @@ fun CallDetailScreen(
                     )
                 }
 
+                if (groupCalls.size > 1) {
+                    Spacer(Modifier.height(24.dp))
+                    SectionHeader("Call history · ${groupCalls.size}")
+                    Spacer(Modifier.height(10.dp))
+                    CairnCard {
+                        groupCalls.forEachIndexed { index, entry ->
+                            if (index > 0) DetailDivider()
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Surface(
+                                    color = callTypeColor(entry.callType),
+                                    shape = CircleShape,
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            callTypeIcon(entry.callType),
+                                            contentDescription =
+                                                callTypeLabel(entry.callType),
+                                            tint = Color.White,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.width(13.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        DateTimeFormatter.ofPattern(
+                                            "MMM d, yyyy · h:mm a",
+                                            androidx.compose.ui.platform
+                                                .LocalConfiguration.current.locales[0]
+                                        ).format(
+                                            Instant.ofEpochMilli(entry.timestampEpoch)
+                                                .atZone(ZoneId.systemDefault())
+                                        ),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = androidx.compose.ui.text.style
+                                            .TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        buildString {
+                                            append(callTypeLabel(entry.callType))
+                                            val d = PhoneGrouping
+                                                .formatDuration(entry.durationSeconds)
+                                            if (d.isNotEmpty()) append(" · $d")
+                                            val sim = entry.simLabel
+                                                ?: entry.simSlot?.let { "SIM ${it + 1}" }
+                                            if (sim != null) append(" · $sim")
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme
+                                            .onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = androidx.compose.ui.text.style
+                                            .TextOverflow.Ellipsis
+                                    )
+                                }
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    shape = CircleShape,
+                                    modifier = Modifier.size(38.dp).clickable {
+                                        if (entry.id == c.id &&
+                                            groupCalls.size == 1
+                                        ) {
+                                            viewModel.deleteGroup(onBack)
+                                        } else {
+                                            viewModel.deleteCall(entry.id)
+                                            if (entry.id == c.id) onBack()
+                                        }
+                                    }
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            Icons.Filled.Delete,
+                                            contentDescription = "Delete this call",
+                                            tint = CairnColors.danger,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(16.dp))
+                        PillButton(
+                            text = "Delete all ${groupCalls.size} calls",
+                            icon = Icons.Filled.Delete,
+                            containerColor = CairnColors.danger,
+                            contentColor = Color.White,
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = { confirmDeleteGroup = true }
+                        )
+                    }
+                }
+
                 RecordingsSection(number = c.rawNumber)
 
                 Spacer(Modifier.height(24.dp))
@@ -365,6 +472,30 @@ fun CallDetailScreen(
                 Spacer(Modifier.height(28.dp))
             }
         }
+    }
+
+    if (confirmDeleteGroup) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmDeleteGroup = false },
+            title = { Text("Delete ${groupCalls.size} calls?") },
+            text = {
+                Text(
+                    "Every archived call with this number will be " +
+                        "removed from Recents and the archive."
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    confirmDeleteGroup = false
+                    viewModel.deleteGroup(onBack)
+                }) { Text("Delete all", color = CairnColors.danger) }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = { confirmDeleteGroup = false }
+                ) { Text("Cancel") }
+            }
+        )
     }
 
     if (showContactPicker && call != null) {

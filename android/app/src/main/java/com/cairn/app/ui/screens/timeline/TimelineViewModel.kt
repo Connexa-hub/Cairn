@@ -12,6 +12,7 @@ import com.cairn.app.data.local.entity.CallType
 import com.cairn.app.data.local.dao.CallLogDao
 import com.cairn.app.data.local.entity.TagEntity
 import com.cairn.app.data.repository.CallLogRepository
+import com.cairn.app.data.preferences.PreferencesRepository
 import com.cairn.app.data.repository.ContactRepository
 import com.cairn.app.domain.PhoneGrouping
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -22,6 +23,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -49,7 +51,12 @@ sealed interface HistoryItem {
     }
 
     data class Call(val summary: CallSummary) : HistoryItem {
-        override val key: String get() = "call-${summary.id}"
+        override val key: String
+            get() = if (summary.groupCount > 1) {
+                "group-${summary.groupKey}"
+            } else {
+                "call-${summary.id}"
+            }
     }
 }
 
@@ -58,8 +65,13 @@ sealed interface HistoryItem {
 class TimelineViewModel @Inject constructor(
     private val callLogRepository: CallLogRepository,
     private val callLogDao: CallLogDao,
-    private val contactRepository: ContactRepository
+    private val contactRepository: ContactRepository,
+    preferencesRepository: PreferencesRepository
 ) : ViewModel() {
+
+    /** "Group repeated calls" preference (default on, v1.5.2). */
+    private val groupRepeatedCalls: Flow<Boolean> =
+        preferencesRepository.preferences.map { it.groupRepeatedCalls }
 
     /** Contacts for the "Add to existing contact" picker. */
     val contacts = contactRepository.allContacts()
@@ -80,6 +92,22 @@ class TimelineViewModel @Inject constructor(
 
     fun restoreCall(entity: CallLogEntity) {
         viewModelScope.launch { callLogDao.restore(entity) }
+    }
+
+    /**
+     * Delete a whole Recents catalog group (every archived call for the
+     * number). [onDeleted] receives the exact rows so Undo restores them.
+     */
+    fun deleteGroup(groupKey: String, onDeleted: (List<CallLogEntity>) -> Unit) {
+        viewModelScope.launch {
+            val entities = callLogDao.getGroupCalls(groupKey)
+            callLogDao.deleteGroup(groupKey)
+            onDeleted(entities)
+        }
+    }
+
+    fun restoreCalls(entities: List<CallLogEntity>) {
+        viewModelScope.launch { callLogDao.restoreAll(entities) }
     }
 
     fun setFavorite(contactId: Long, favorite: Boolean) {
@@ -125,8 +153,11 @@ class TimelineViewModel @Inject constructor(
         _typeFilter.value = type
     }
 
-    val history: Flow<PagingData<HistoryItem>> = _typeFilter
-        .flatMapLatest { type -> callLogRepository.historySummaries(type) }
+    val history: Flow<PagingData<HistoryItem>> =
+        combine(_typeFilter, groupRepeatedCalls) { type, grouped -> type to grouped }
+        .flatMapLatest { (type, grouped) ->
+            callLogRepository.historySummaries(type, grouped)
+        }
         .map { pagingData ->
             val today = LocalDate.now()
             val zone = ZoneId.systemDefault()

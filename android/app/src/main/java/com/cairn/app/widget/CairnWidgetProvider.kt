@@ -69,7 +69,7 @@ class CairnWidgetProvider : AppWidgetProvider() {
             Shortcut("Dial", "D", Routes.dialer()),
             Shortcut("People", "P", Routes.CONTACTS),
             Shortcut("Search", "S", Routes.SEARCH),
-            Shortcut("History", "H", Routes.TIMELINE)
+            Shortcut("History", "H", Routes.timeline())
         )
 
         fun buildRemoteViews(context: Context): RemoteViews {

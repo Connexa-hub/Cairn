@@ -44,12 +44,28 @@ class CallLogRepository @Inject constructor(
 
     fun timeline(): Flow<PagingData<CallLogEntity>> = pager { dao.pagingAll() }
 
-    fun historySummaries(type: CallType? = null): Flow<PagingData<CallSummary>> =
+    /**
+     * Recents feed. Grouped (default, v1.5.2) catalogs repeated calls
+     * from one number into a single row with a count; ungrouped is the
+     * legacy one-row-per-call archive view. The Missed tab groups only
+     * missed/rejected calls, so its count is the missed count.
+     */
+    fun historySummaries(
+        type: CallType? = null,
+        grouped: Boolean = true
+    ): Flow<PagingData<CallSummary>> =
         Pager(PagingConfig(pageSize = PAGE_SIZE, prefetchDistance = PAGE_SIZE, enablePlaceholders = false)) {
-            when (type) { null -> dao.pagingSummaries(); CallType.MISSED -> dao.pagingSummariesMissed(); else -> dao.pagingSummariesByType(type) }
+            when {
+                grouped && type == CallType.MISSED -> dao.pagingGroupedSummariesMissed()
+                grouped && type == null -> dao.pagingGroupedSummaries()
+                type == null -> dao.pagingSummaries()
+                type == CallType.MISSED -> dao.pagingSummariesMissed()
+                else -> dao.pagingSummariesByType(type)
+            }
         }.flow
 
-    fun recentSummaries(limit: Int = 20): Flow<List<CallSummary>> = dao.observeRecentSummaries(limit)
+    fun recentSummaries(limit: Int = 20): Flow<List<CallSummary>> =
+        dao.observeGroupedRecentSummaries(limit)
 
     fun missedCountSince(sinceEpoch: Long): Flow<Int> = dao.observeMissedCountSince(sinceEpoch)
 
