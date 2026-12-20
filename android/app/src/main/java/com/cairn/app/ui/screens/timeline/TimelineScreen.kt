@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -70,6 +71,8 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -134,11 +137,11 @@ import kotlin.math.roundToInt
  * circled-i), and a dialpad sheet that slides up over the lower part of the
  * list with no scrim — toggled from the NavHost bottom-right button.
  *
- * Repeated calls from one number catalog into a single row with a ×N
- * count (v1.5.2; toggle in Call Settings). Gestures: tap a row (or its
- * circled-i) to open the call history for that number, swipe right
- * calls back, swipe left deletes the catalog group (undo), long press
- * opens every other action.
+ * Repeated calls catalog into one row per number + direction + day
+ * with a ×N count (v1.6.0 — incoming and outgoing never sum; toggle
+ * in Call Settings). Gestures: tap a row (or its circled-i) to open
+ * that number's insights, swipe right calls back, swipe left deletes
+ * that row's calls only (undo), long press opens every other action.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -148,6 +151,7 @@ fun TimelineScreen(
     onOpenSearch: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     onOpenHome: () -> Unit = {},
+    onOpenArchive: () -> Unit = {},
     onAddContact: (String) -> Unit = {},
     onAddToExistingContact: (Long, String) -> Unit = { _, _ -> },
     dialpadVisible: Boolean = false,
@@ -186,6 +190,53 @@ fun TimelineScreen(
 
     LaunchedEffect(dialpadVisible) { showDialpad = dialpadVisible }
 
+    // Dialpad behaviour (2026-12-20): scrolling the number list slides
+    // the pad down out of the way; back closes the pad before leaving
+    // Recents. Typed digits live in dialpadNumber, so hiding the pad
+    // never loses them.
+    val recentsListState = rememberLazyListState()
+    val showDialpadNow by rememberUpdatedState(showDialpad)
+    LaunchedEffect(recentsListState) {
+        var accumulated = 0f
+        var lastIndex = -1
+        var lastOffset = 0
+        snapshotFlow {
+            Triple(
+                recentsListState.isScrollInProgress,
+                recentsListState.firstVisibleItemIndex,
+                recentsListState.firstVisibleItemScrollOffset
+            )
+        }.collect { (scrolling, index, offset) ->
+            if (!scrolling) {
+                accumulated = 0f
+                lastIndex = index
+                lastOffset = offset
+            } else {
+                if (lastIndex == index) {
+                    accumulated += (offset - lastOffset).toFloat()
+                } else if (lastIndex != -1) {
+                    // Crossed an item boundary: definitely scrolling.
+                    accumulated += com.cairn.app.domain.DialpadLogic
+                        .LIST_SCROLL_HIDE_PX
+                }
+                lastIndex = index
+                lastOffset = offset
+                if (com.cairn.app.domain.DialpadLogic.shouldHideOnListScroll(
+                        showDialpadNow, scrolling, accumulated
+                    )
+                ) {
+                    setDialpad(false)
+                    accumulated = 0f
+                }
+            }
+        }
+    }
+    BackHandler(
+        enabled = com.cairn.app.domain.DialpadLogic.backClosesPad(showDialpad)
+    ) {
+        setDialpad(false)
+    }
+
     // Deep links: Phone entry lands here with the dialpad up; the
     // missed-call notification lands on the Missed tab. Either way,
     // seeing Recents clears Cairn's missed-call notification.
@@ -197,14 +248,22 @@ fun TimelineScreen(
         com.cairn.app.telephony.MissedCallNotifier.clear(context)
     }
     fun deleteWithUndo(call: CallSummary) {
-        if (call.groupCount > 1) {
-            // Swipe/long-press delete removes the whole catalog group;
-            // the snackbar says so and Undo restores every row.
-            viewModel.deleteGroup(call.groupKey) { entities ->
+        if (call.groupDay.isNotEmpty()) {
+            // Swipe/long-press delete removes only this row's calls:
+            // same number, same direction, same day. The snackbar
+            // says exactly that and Undo restores every row.
+            val direction = com.cairn.app.domain.RecentsGrouping
+                .directionLabel(call.callType).lowercase()
+            val day = com.cairn.app.domain.RecentsGrouping.dayLabel(call.groupDay)
+            viewModel.deleteGroup(call) { entities ->
                 scope.launch {
                     val result = snackbar.showSnackbar(
-                        message = "Deleted ${entities.size} calls with " +
-                            call.displayName,
+                        message = if (entities.size == 1) {
+                            "Deleted $direction call · $day with ${call.displayName}"
+                        } else {
+                            "Deleted ${entities.size} $direction calls · $day " +
+                                "with ${call.displayName}"
+                        },
                         actionLabel = "Undo",
                         duration = SnackbarDuration.Short
                     )
@@ -277,7 +336,11 @@ fun TimelineScreen(
                 RecentsTabs(
                     selectedIndex = if (typeFilter == CallType.MISSED) 1 else 0,
                     onSelect = {
-                        viewModel.setTypeFilter(if (it == 1) CallType.MISSED else null)
+                        when (it) {
+                            1 -> viewModel.setTypeFilter(CallType.MISSED)
+                            2 -> onOpenArchive()
+                            else -> viewModel.setTypeFilter(null)
+                        }
                     }
                 )
                 Spacer(Modifier.height(6.dp))
@@ -343,7 +406,8 @@ fun TimelineScreen(
                     }
                     else -> {
                         LazyColumn(
-                            Modifier.fillMaxSize(),
+                            state = recentsListState,
+                            modifier = Modifier.fillMaxSize(),
                             // Bottom padding keeps the last row clear of the
                             // NavHost pill + toggle overlay.
                             contentPadding = PaddingValues(top = 2.dp, bottom = 100.dp)
@@ -428,6 +492,7 @@ fun TimelineScreen(
             // stays visible (and scrollable) above it. Bottom padding
             // leaves the NavHost pill + toggle visible below the sheet.
             var dragOffset by remember { mutableFloatStateOf(0f) }
+            var swipeUpTotal by remember { mutableFloatStateOf(0f) }
             LaunchedEffect(showDialpad) {
                 if (!showDialpad) {
                     delay(340)
@@ -438,10 +503,12 @@ fun TimelineScreen(
                 visible = showDialpad,
                 enter = slideInVertically(
                     animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing)
-                ) { fullHeight -> fullHeight },
+                ) { fullHeight -> fullHeight } +
+                    fadeIn(tween(durationMillis = 220)),
                 exit = slideOutVertically(
                     animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
-                ) { fullHeight -> fullHeight },
+                ) { fullHeight -> fullHeight } +
+                    fadeOut(tween(durationMillis = 200)),
                 modifier = Modifier.align(Alignment.BottomCenter)
             ) {
                 Surface(
@@ -456,10 +523,30 @@ fun TimelineScreen(
                         number = dialpadNumber,
                         onNumberChange = { dialpadNumber = it },
                         onDrag = { amount ->
-                            dragOffset = (dragOffset + amount).coerceAtLeast(0f)
+                            if (amount < 0f) {
+                                // Swipe up: the pad disappears down.
+                                swipeUpTotal += amount
+                                if (com.cairn.app.domain.DialpadLogic
+                                        .shouldHideOnSwipeUp(swipeUpTotal)
+                                ) {
+                                    swipeUpTotal = 0f
+                                    dragOffset = 0f
+                                    setDialpad(false)
+                                }
+                            } else {
+                                swipeUpTotal = 0f
+                                dragOffset = (dragOffset + amount)
+                                    .coerceAtLeast(0f)
+                            }
                         },
                         onDragEnd = {
-                            if (dragOffset > 90f) setDialpad(false) else dragOffset = 0f
+                            swipeUpTotal = 0f
+                            if (com.cairn.app.domain.DialpadLogic
+                                    .shouldDismissOnDragDown(dragOffset)
+                            ) {
+                                setDialpad(false)
+                            }
+                            dragOffset = 0f
                         },
                         onCall = { number, simSlot ->
                             setDialpad(false)
@@ -502,8 +589,16 @@ fun TimelineScreen(
                             maxLines = 1, overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            if (call.groupCount > 1) {
-                                "${call.rawNumber} · ${call.groupCount} calls"
+                            if (call.groupDay.isNotEmpty()) {
+                                val direction = com.cairn.app.domain
+                                    .RecentsGrouping.directionLabel(call.callType)
+                                val day = com.cairn.app.domain.RecentsGrouping
+                                    .dayLabel(call.groupDay)
+                                if (call.groupCount > 1) {
+                                    "${call.rawNumber} · $direction ×${call.groupCount} · $day"
+                                } else {
+                                    "${call.rawNumber} · $direction · $day"
+                                }
                             } else {
                                 call.rawNumber
                             },
@@ -551,7 +646,9 @@ fun TimelineScreen(
                 SheetOption(
                     Icons.Filled.Delete,
                     if (call.groupCount > 1) {
-                        "Delete all ${call.groupCount} calls"
+                        val direction = com.cairn.app.domain.RecentsGrouping
+                            .directionLabel(call.callType).lowercase()
+                        "Delete ${call.groupCount} $direction calls"
                     } else {
                         "Delete"
                     },
@@ -615,17 +712,22 @@ fun TimelineScreen(
             onDismissRequest = { confirmDeleteGroup = null },
             title = { Text("Delete ${call.groupCount} calls?") },
             text = {
+                val direction = com.cairn.app.domain.RecentsGrouping
+                    .directionLabel(call.callType).lowercase()
+                val day = com.cairn.app.domain.RecentsGrouping
+                    .dayLabel(call.groupDay)
                 Text(
-                    "Every archived call with ${call.displayName} " +
-                        "(${call.rawNumber}) will be removed from Recents. " +
-                        "You can undo right after."
+                    "The ${call.groupCount} $direction calls with " +
+                        "${call.displayName} (${call.rawNumber}) from " +
+                        "$day will be removed. Other calls with this " +
+                        "number stay. You can undo right after."
                 )
             },
             confirmButton = {
                 androidx.compose.material3.TextButton(onClick = {
                     confirmDeleteGroup = null
                     deleteWithUndo(call)
-                }) { Text("Delete all", color = CairnColors.danger) }
+                }) { Text("Delete", color = CairnColors.danger) }
             },
             dismissButton = {
                 androidx.compose.material3.TextButton(
@@ -693,8 +795,8 @@ fun TimelineScreen(
  */
 @Composable
 private fun RecentsTabs(selectedIndex: Int, onSelect: (Int) -> Unit) {
-    val tabs = listOf("All", "Missed Calls")
-    val tabWidth = 132.dp
+    val tabs = listOf("All", "Missed Calls", "Archive")
+    val tabWidth = 112.dp
     val indicatorWidth = 56.dp
     val indicatorOffset by animateDpAsState(
         targetValue = tabWidth * selectedIndex + (tabWidth - indicatorWidth) / 2,
@@ -904,15 +1006,17 @@ private fun RecentRow(
                     Text(
                         buildString {
                             append(
+                                com.cairn.app.domain.RecentsGrouping
+                                    .directionLabel(call.callType)
+                            )
+                            append(" · ")
+                            append(
                                 call.contactLabel?.takeIf { it.isNotBlank() }
                                     ?.replaceFirstChar { it.uppercase() }
                                     ?: "Mobile"
                             )
                             if (call.isFavorite) append(" · Favorite")
                             if (blocked) append(" · Blocked")
-                            if (!missed && call.missedCount > 0) {
-                                append(" · ${call.missedCount} missed")
-                            }
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = if (blocked) CairnColors.danger
@@ -1033,7 +1137,8 @@ private fun DialpadSheetContent(
             .padding(horizontal = 20.dp)
             .padding(bottom = 18.dp)
     ) {
-        // Drag handle + number row double as the drag-to-dismiss area.
+        // Drag handle + number row are the gesture area: swipe up hides
+        // the pad (it slides down), drag down dismisses it too.
         Box(
             Modifier.fillMaxWidth().then(dragModifier).padding(top = 10.dp, bottom = 2.dp),
             contentAlignment = Alignment.Center
@@ -1045,7 +1150,10 @@ private fun DialpadSheetContent(
                 )
             )
         }
-        Box(Modifier.fillMaxWidth().height(54.dp), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.fillMaxWidth().height(54.dp).then(dragModifier),
+            contentAlignment = Alignment.Center
+        ) {
             if (number.isNotEmpty()) {
                 Row(
                     Modifier.align(Alignment.CenterStart),

@@ -52,8 +52,10 @@ sealed interface HistoryItem {
 
     data class Call(val summary: CallSummary) : HistoryItem {
         override val key: String
-            get() = if (summary.groupCount > 1) {
-                "group-${summary.groupKey}"
+            get() = if (summary.groupDay.isNotEmpty()) {
+                // One row per number+direction+day: the key must say so,
+                // or incoming and outgoing rows would collide.
+                "group-${summary.groupKey}-${summary.callType}-${summary.groupDay}"
             } else {
                 "call-${summary.id}"
             }
@@ -69,7 +71,7 @@ class TimelineViewModel @Inject constructor(
     preferencesRepository: PreferencesRepository
 ) : ViewModel() {
 
-    /** "Group repeated calls" preference (default on, v1.5.2). */
+    /** "Group repeated calls" preference (default on; per direction+day). */
     private val groupRepeatedCalls: Flow<Boolean> =
         preferencesRepository.preferences.map { it.groupRepeatedCalls }
 
@@ -95,13 +97,18 @@ class TimelineViewModel @Inject constructor(
     }
 
     /**
-     * Delete a whole Recents catalog group (every archived call for the
-     * number). [onDeleted] receives the exact rows so Undo restores them.
+     * Delete one Recents row's calls only: same number, same direction,
+     * same local day (v1.6.0). Other directions/days for the number
+     * stay. [onDeleted] receives the exact rows so Undo restores them.
      */
-    fun deleteGroup(groupKey: String, onDeleted: (List<CallLogEntity>) -> Unit) {
+    fun deleteGroup(summary: CallSummary, onDeleted: (List<CallLogEntity>) -> Unit) {
         viewModelScope.launch {
-            val entities = callLogDao.getGroupCalls(groupKey)
-            callLogDao.deleteGroup(groupKey)
+            val entities = callLogDao.getDayDirectionGroupCalls(
+                summary.groupKey, summary.callType, summary.groupDay
+            )
+            callLogDao.deleteDayDirectionGroup(
+                summary.groupKey, summary.callType, summary.groupDay
+            )
             onDeleted(entities)
         }
     }

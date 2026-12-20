@@ -2,11 +2,18 @@ package com.cairn.app.domain
 
 import com.cairn.app.data.local.dao.CallSummary
 import com.cairn.app.data.local.entity.CallType
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /**
- * Pure grouping logic for Recents (v1.5.2): repeated calls from the same
- * number catalog into ONE row with a count, like a flagship dialer,
- * instead of listing the same number down the whole screen.
+ * Pure grouping logic for Recents. v1.5.2 cataloged by number alone,
+ * which mixed directions into one total; Akinade corrected that on
+ * 2026-12-20: a row is one number + ONE direction + ONE local day.
+ * Ten incoming calls today stay x10 when he then calls back once —
+ * that outgoing call is its own row with its own count.
  *
  * The heavy grouping happens in SQL (CallLogDao grouped queries) so
  * paging stays cheap; this object owns the canonical number key the SQL
@@ -58,17 +65,51 @@ object RecentsGrouping {
     fun isWithheld(rawNumber: String?): Boolean =
         canonicalKey(rawNumber) == WITHHELD_KEY
 
+    /** Local calendar day (yyyy-MM-dd) a call belongs to. */
+    fun dayKey(timestampEpoch: Long, zone: ZoneId = ZoneId.systemDefault()): String =
+        Instant.ofEpochMilli(timestampEpoch).atZone(zone).toLocalDate().toString()
+
+    /** Direction word for a row; directions are never summed together. */
+    fun directionLabel(type: CallType): String = when (type) {
+        CallType.INCOMING -> "Incoming"
+        CallType.OUTGOING -> "Outgoing"
+        CallType.MISSED -> "Missed"
+        CallType.REJECTED -> "Rejected"
+        CallType.BLOCKED -> "Blocked"
+        CallType.UNKNOWN -> "Call"
+    }
+
+    /** "Today" / "Yesterday" / "Mon, Dec 14" for a yyyy-MM-dd group day. */
+    fun dayLabel(
+        day: String,
+        today: LocalDate = LocalDate.now(),
+        locale: Locale = Locale.getDefault()
+    ): String {
+        val date = runCatching { LocalDate.parse(day) }.getOrNull() ?: return day
+        return when (date) {
+            today -> "Today"
+            today.minusDays(1) -> "Yesterday"
+            else -> date.format(
+                DateTimeFormatter.ofPattern(
+                    if (date.year == today.year) "EEE, MMM d" else "EEE, MMM d, yyyy",
+                    locale
+                )
+            )
+        }
+    }
+
     /**
-     * Group an already-loaded, newest-first list of call summaries into
-     * one row per number. The latest call is the row; [CallSummary]
-     * groupCount/missedCount carry the catalog totals. With
-     * [missedOnly], only missed/rejected calls form groups and the count
-     * is the missed count (the Missed tab). Input order is preserved by
-     * each group's latest call.
+     * Group an already-loaded, newest-first list into one row per
+     * number + direction + local day. The latest call is the row;
+     * [CallSummary.groupCount] is that direction's count that day only.
+     * With [missedOnly], only missed and rejected calls form groups
+     * (still separate rows per direction and day — the Missed tab).
+     * Input order is preserved by each group's latest call.
      */
     fun group(
         calls: List<CallSummary>,
-        missedOnly: Boolean = false
+        missedOnly: Boolean = false,
+        zone: ZoneId = ZoneId.systemDefault()
     ): List<CallSummary> {
         val source = if (missedOnly) {
             calls.filter {
@@ -77,21 +118,27 @@ object RecentsGrouping {
         } else {
             calls
         }
-        val byKey = LinkedHashMap<String, MutableList<CallSummary>>()
+        data class RowKey(val number: String, val type: CallType, val day: String)
+        val byKey = LinkedHashMap<RowKey, MutableList<CallSummary>>()
         for (call in source) {
-            byKey.getOrPut(canonicalKey(call.rawNumber)) { mutableListOf() }
-                .add(call)
+            val key = RowKey(
+                canonicalKey(call.rawNumber),
+                call.callType,
+                dayKey(call.timestampEpoch, zone)
+            )
+            byKey.getOrPut(key) { mutableListOf() }.add(call)
         }
         return byKey.entries.map { (key, groupCalls) ->
             val latest = groupCalls.maxWithOrNull(
                 compareBy<CallSummary> { it.timestampEpoch }.thenBy { it.id }
             ) ?: groupCalls.first()
             latest.copy(
-                groupKey = key,
+                groupKey = key.number,
                 groupCount = groupCalls.size,
-                missedCount = groupCalls.count {
-                    it.callType == CallType.MISSED || it.callType == CallType.REJECTED
-                }
+                missedCount = if (
+                    key.type == CallType.MISSED || key.type == CallType.REJECTED
+                ) groupCalls.size else 0,
+                groupDay = key.day
             )
         }.sortedWith(
             compareByDescending<CallSummary> { it.timestampEpoch }
