@@ -411,6 +411,7 @@ fun CairnNavHost(
                     onOpenSearch = { navController.navigateSingleTop(Routes.SEARCH) },
                     onOpenSettings = { navController.navigateSingleTop(Routes.CALL_SETTINGS) },
                     onOpenHome = { navController.navigateTab(Routes.HOME) },
+                    onOpenArchive = { navController.navigateSingleTop(Routes.ARCHIVE) },
                     onAddContact = { number ->
                         navController.navigateSingleTop(Routes.editor(number = number))
                     },

@@ -384,16 +384,17 @@ fun CallSettingsScreen(
                     icon = Icons.Default.History,
                     title = "Group repeated calls",
                     subtitle = if (preferences.groupRepeatedCalls) {
-                        "On — one Recents row per number, with a count"
+                        "On — one row per number, direction and day, with a count"
                     } else {
                         "Off — every call listed separately"
                     },
                     checked = preferences.groupRepeatedCalls,
                     onCheckedChange = viewModel::setGroupRepeatedCalls,
-                    explanation = "When the same number calls again and again, " +
-                        "Recents catalogs them into one row showing how many " +
-                        "times (×2, ×3, ×10…). Tap the row to see every call. " +
-                        "Turn this off to list each call on its own line."
+                    explanation = "Repeated calls catalog into one row per " +
+                        "number, direction and day — incoming ×10 stays ×10 " +
+                        "when you call back; your outgoing call is its own " +
+                        "row. Tap a row for that number's insights. Turn " +
+                        "this off to list each call on its own line."
                 )
                 SettingsDivider()
                 SettingsToggleRow(

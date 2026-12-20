@@ -1,5 +1,6 @@
 package com.cairn.app.ui.screens.calldetail
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,6 +48,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,7 +60,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.cairn.app.domain.CallInsights
 import com.cairn.app.domain.PhoneGrouping
+import com.cairn.app.domain.RecentsGrouping
 import com.cairn.app.telephony.CallActions
 import com.cairn.app.telephony.CallRecorder
 import com.cairn.app.telephony.rememberCallLauncher
@@ -67,6 +71,7 @@ import com.cairn.app.ui.components.WhatsAppRoundAction
 import com.cairn.app.ui.components.CairnAvatar
 import com.cairn.app.ui.components.CairnCard
 import com.cairn.app.ui.components.PillButton
+import com.cairn.app.ui.components.PillTabs
 import com.cairn.app.ui.components.RoundAction
 import com.cairn.app.ui.components.SectionHeader
 import com.cairn.app.ui.components.callTypeColor
@@ -329,6 +334,10 @@ fun CallDetailScreen(
                         label = "SIM",
                         value = simLabel
                     )
+                }
+
+                if (groupCalls.isNotEmpty()) {
+                    InsightsSection(calls = groupCalls, focusCall = c)
                 }
 
                 if (groupCalls.size > 1) {
@@ -710,6 +719,238 @@ private fun shareRecording(
         context.startActivity(
             android.content.Intent.createChooser(intent, "Share recording")
                 .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    }
+}
+
+
+/**
+ * Per-number archive insights (v1.6.0): exact direction split with
+ * Day | Week | Month | Year breakdowns. Weeks start on Monday; days
+ * are device-local, matching Recents grouping.
+ */
+@Composable
+private fun InsightsSection(
+    calls: List<com.cairn.app.data.local.entity.CallLogEntity>,
+    focusCall: com.cairn.app.data.local.entity.CallLogEntity
+) {
+    val zone = ZoneId.systemDefault()
+    val stats = androidx.compose.runtime.remember(calls) {
+        CallInsights.statsOf(calls)
+    }
+    var periodIndex by rememberSaveable { mutableStateOf(0) }
+    val period = CallInsights.Period.entries[periodIndex]
+    val breakdown = androidx.compose.runtime.remember(calls, period) {
+        CallInsights.breakdown(calls, period, zone)
+    }
+    val focusDay = androidx.compose.runtime.remember(focusCall.id) {
+        Instant.ofEpochMilli(focusCall.timestampEpoch).atZone(zone).toLocalDate()
+    }
+    var expandedDay by rememberSaveable(focusCall.id) {
+        mutableStateOf(focusDay.toString())
+    }
+    val maxTotal = breakdown.maxOfOrNull { it.stats.total }?.coerceAtLeast(1) ?: 1
+
+    Spacer(Modifier.height(24.dp))
+    SectionHeader("Insights")
+    Spacer(Modifier.height(6.dp))
+    Text(
+        "Opened from: ${RecentsGrouping.directionLabel(focusCall.callType)} · " +
+            RecentsGrouping.dayLabel(focusDay.toString()),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+    )
+    Spacer(Modifier.height(10.dp))
+    CairnCard {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            InsightStat("Total", stats.total, Modifier.weight(1f))
+            InsightStat("Incoming", stats.incoming, Modifier.weight(1f))
+            InsightStat("Outgoing", stats.outgoing, Modifier.weight(1f))
+            InsightStat("Missed", stats.missed, Modifier.weight(1f))
+        }
+        Spacer(Modifier.height(12.dp))
+        Text(
+            buildString {
+                val talk = PhoneGrouping.formatDuration(stats.durationSeconds)
+                append("Talk time ")
+                append(talk.ifEmpty { "0s" })
+                stats.answerRatePercent?.let {
+                    append(" · Answered $it% of calls that rang")
+                }
+                if (stats.rejected > 0) append(" · Rejected ${stats.rejected}")
+                if (stats.blocked > 0) append(" · Blocked ${stats.blocked}")
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.height(16.dp))
+        PillTabs(
+            tabs = listOf("Day", "Week", "Month", "Year"),
+            selectedIndex = periodIndex,
+            onSelect = { periodIndex = it }
+        )
+        if (period == CallInsights.Period.WEEK) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "Weeks start on Monday",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        if (breakdown.isEmpty()) {
+            Text(
+                "No calls in the archive for this number yet.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        breakdown.forEachIndexed { index, bucket ->
+            if (index > 0) DetailDivider()
+            val isDay = period == CallInsights.Period.DAY
+            val expanded = isDay && expandedDay == bucket.start.toString()
+            Column(
+                Modifier.fillMaxWidth()
+                    .clickable(enabled = isDay) {
+                        expandedDay = if (expanded) "" else bucket.start.toString()
+                    }
+                    .padding(vertical = 4.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        bucket.label,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        if (bucket.stats.total == 1) "1 call"
+                        else "${bucket.stats.total} calls",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Box(
+                    Modifier.fillMaxWidth().height(8.dp)
+                        .background(
+                            MaterialTheme.colorScheme.surfaceContainerHighest,
+                            CircleShape
+                        )
+                ) {
+                    Box(
+                        Modifier.fillMaxWidth(
+                            bucket.stats.total.toFloat() / maxTotal.toFloat()
+                        ).height(8.dp)
+                            .background(MaterialTheme.colorScheme.primary, CircleShape)
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    buildString {
+                        append("In ${bucket.stats.incoming}")
+                        append(" · Out ${bucket.stats.outgoing}")
+                        append(" · Missed ${bucket.stats.missed}")
+                        if (bucket.stats.rejected > 0) {
+                            append(" · Rejected ${bucket.stats.rejected}")
+                        }
+                        if (bucket.stats.blocked > 0) {
+                            append(" · Blocked ${bucket.stats.blocked}")
+                        }
+                        val talk = PhoneGrouping
+                            .formatDuration(bucket.stats.durationSeconds)
+                        if (talk.isNotEmpty()) append(" · $talk")
+                        if (isDay) append(if (expanded) " · Hide calls" else " · Tap for calls")
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                )
+                if (expanded) {
+                    Spacer(Modifier.height(8.dp))
+                    CallInsights.callsOnDay(calls, bucket.start, zone)
+                        .forEach { entry ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                                    .padding(vertical = 5.dp)
+                            ) {
+                                Icon(
+                                    callTypeIcon(entry.callType),
+                                    contentDescription =
+                                        RecentsGrouping.directionLabel(entry.callType),
+                                    tint = callTypeColor(entry.callType),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    buildString {
+                                        append(
+                                            RecentsGrouping
+                                                .directionLabel(entry.callType)
+                                        )
+                                        append(" · ")
+                                        append(
+                                            DateTimeFormatter.ofPattern(
+                                                "h:mm a",
+                                                androidx.compose.ui.platform
+                                                    .LocalConfiguration
+                                                    .current.locales[0]
+                                            ).format(
+                                                Instant.ofEpochMilli(
+                                                    entry.timestampEpoch
+                                                ).atZone(zone)
+                                            )
+                                        )
+                                        val d = PhoneGrouping
+                                            .formatDuration(entry.durationSeconds)
+                                        if (d.isNotEmpty()) append(" · $d")
+                                        val sim = entry.simLabel
+                                            ?: entry.simSlot?.let { "SIM ${it + 1}" }
+                                        if (sim != null) append(" · $sim")
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style
+                                        .TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InsightStat(label: String, value: Int, modifier: Modifier = Modifier) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            value.toString(),
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            color = if (label == "Missed" && value > 0) CairnColors.danger
+            else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1
+        )
+        Text(
+            label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
         )
     }
 }

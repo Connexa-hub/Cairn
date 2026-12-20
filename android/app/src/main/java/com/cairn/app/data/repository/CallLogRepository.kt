@@ -45,10 +45,11 @@ class CallLogRepository @Inject constructor(
     fun timeline(): Flow<PagingData<CallLogEntity>> = pager { dao.pagingAll() }
 
     /**
-     * Recents feed. Grouped (default, v1.5.2) catalogs repeated calls
-     * from one number into a single row with a count; ungrouped is the
-     * legacy one-row-per-call archive view. The Missed tab groups only
-     * missed/rejected calls, so its count is the missed count.
+     * Recents feed. Grouped (default) catalogs repeated calls into one
+     * row per number + direction + local day with that direction's
+     * count (v1.6.0 — directions never sum together); ungrouped is the
+     * legacy one-row-per-call archive view. The Missed tab shows
+     * missed and rejected groups, each with its own count.
      */
     fun historySummaries(
         type: CallType? = null,
@@ -66,6 +67,10 @@ class CallLogRepository @Inject constructor(
 
     fun recentSummaries(limit: Int = 20): Flow<List<CallSummary>> =
         dao.observeGroupedRecentSummaries(limit)
+
+    /** Archive catalog: every number with calls + exact direction split. */
+    fun catalog(): Flow<List<com.cairn.app.data.local.dao.CatalogEntry>> =
+        dao.observeCatalog()
 
     fun missedCountSince(sinceEpoch: Long): Flow<Int> = dao.observeMissedCountSince(sinceEpoch)
 

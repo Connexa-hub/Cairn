@@ -13,8 +13,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * v1.5.2: repeated calls catalog into one Recents row with a count, and
- * missed calls get Cairn's own notification decision logic.
+ * Recents grouping: one row per number + direction + local day
+ * (v1.6.0, Akinade's correction — directions never sum together),
+ * plus missed-call notification decision logic.
  * Numbers here are fictional test numbers.
  */
 class RecentsGroupingTest {
@@ -85,17 +86,84 @@ class RecentsGroupingTest {
         assertEquals(10_000L, grouped.first().timestampEpoch)
     }
 
-    @Test fun mixedTypesKeepLatestTypeAndMissedIndicator() {
+    @Test fun mixedTypesAreSeparateRowsNeverSummed() {
         val calls = listOf(
             call(3, "08031234567", CallType.OUTGOING, 3_000),
             call(2, "08031234567", CallType.MISSED, 2_000),
             call(1, "08031234567", CallType.INCOMING, 1_000)
         )
         val grouped = RecentsGrouping.group(calls)
-        assertEquals(1, grouped.size)
-        assertEquals(CallType.OUTGOING, grouped.first().callType)
-        assertEquals(3, grouped.first().groupCount)
-        assertEquals(1, grouped.first().missedCount)
+        assertEquals(3, grouped.size)
+        assertEquals(CallType.OUTGOING, grouped[0].callType)
+        assertEquals(1, grouped[0].groupCount)
+        assertEquals(CallType.MISSED, grouped[1].callType)
+        assertEquals(1, grouped[1].missedCount)
+        assertEquals(CallType.INCOMING, grouped[2].callType)
+    }
+
+    @Test fun hisScenarioIncomingTenThenOutgoingOneStaysSeparate() {
+        // Akinade 2026-12-20: they call many times, he calls back once —
+        // the outgoing call must NOT add to the incoming total.
+        val zone = java.time.ZoneId.of("Africa/Lagos")
+        val day = java.time.LocalDate.of(2026, 12, 20)
+        fun at(hour: Int, minute: Int) =
+            day.atTime(hour, minute).atZone(zone).toInstant().toEpochMilli()
+        val incoming = (1..10).map { i ->
+            call(i.toLong(), "08031234567", CallType.INCOMING, at(8, i))
+        }
+        val groupedBefore = RecentsGrouping.group(incoming, zone = zone)
+        assertEquals(1, groupedBefore.size)
+        assertEquals(10, groupedBefore.first().groupCount)
+
+        val withCallback = RecentsGrouping.group(
+            listOf(call(11, "+2348031234567", CallType.OUTGOING, at(9, 0))) +
+                incoming,
+            zone = zone
+        )
+        assertEquals(2, withCallback.size)
+        val outgoingRow = withCallback.first { it.callType == CallType.OUTGOING }
+        val incomingRow = withCallback.first { it.callType == CallType.INCOMING }
+        assertEquals(1, outgoingRow.groupCount)
+        assertEquals(10, incomingRow.groupCount)
+        assertEquals("2026-12-20", outgoingRow.groupDay)
+
+        // Calling again the same day grows only the outgoing row.
+        val twice = RecentsGrouping.group(
+            listOf(
+                call(12, "08031234567", CallType.OUTGOING, at(10, 0)),
+                call(11, "08031234567", CallType.OUTGOING, at(9, 0))
+            ) + incoming,
+            zone = zone
+        )
+        assertEquals(
+            2,
+            twice.first { it.callType == CallType.OUTGOING }.groupCount
+        )
+        assertEquals(
+            10,
+            twice.first { it.callType == CallType.INCOMING }.groupCount
+        )
+    }
+
+    @Test fun dayBoundaryStartsFreshRow() {
+        val zone = java.time.ZoneId.of("Africa/Lagos")
+        fun at(date: java.time.LocalDate, hour: Int, minute: Int) =
+            date.atTime(hour, minute).atZone(zone).toInstant().toEpochMilli()
+        val calls = listOf(
+            call(
+                2, "08031234567", CallType.INCOMING,
+                at(java.time.LocalDate.of(2026, 12, 21), 0, 1)
+            ),
+            call(
+                1, "08031234567", CallType.INCOMING,
+                at(java.time.LocalDate.of(2026, 12, 20), 23, 59)
+            )
+        )
+        val grouped = RecentsGrouping.group(calls, zone = zone)
+        assertEquals(2, grouped.size)
+        assertEquals("2026-12-21", grouped[0].groupDay)
+        assertEquals("2026-12-20", grouped[1].groupDay)
+        assertTrue(grouped.all { it.groupCount == 1 })
     }
 
     @Test fun missedTabGroupsOnlyMissedWithMissedCount() {
@@ -106,9 +174,11 @@ class RecentsGroupingTest {
             call(1, "09059876543", CallType.INCOMING, 1_000)
         )
         val grouped = RecentsGrouping.group(calls, missedOnly = true)
-        assertEquals(1, grouped.size)
-        assertEquals(2, grouped.first().groupCount)
-        assertEquals(2, grouped.first().missedCount)
+        // Missed and rejected are their own rows, never summed.
+        assertEquals(2, grouped.size)
+        assertEquals(CallType.MISSED, grouped[0].callType)
+        assertEquals(1, grouped[0].groupCount)
+        assertEquals(CallType.REJECTED, grouped[1].callType)
         assertEquals(3_000L, grouped.first().timestampEpoch)
     }
 

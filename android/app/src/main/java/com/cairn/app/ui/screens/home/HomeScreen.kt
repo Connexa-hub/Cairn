@@ -308,7 +308,7 @@ fun HomeScreen(
                     val header = PhoneGrouping.historyHeader(call.timestampEpoch, today, zone)
                     val showHeader = header != lastHeader
                     lastHeader = header
-                    item(key = if (call.groupCount > 1) "group-${call.groupKey}" else "call-${call.id}") {
+                    item(key = "group-${call.groupKey}-${call.callType}-${call.groupDay}-${call.id}") {
                         Column {
                             if (showHeader) {
                                 Text(

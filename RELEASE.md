@@ -1,9 +1,14 @@
 # Releasing Cairn
 
-Current version: **1.4.2** (`versionCode 8`) — call-screen fixes: no
-duplicated audio-route control under More, centered default icon, deep
-all-side vignette, earpiece proximity blanking, quiet ongoing-call
-notification with incoming-only heads-up banner. 1.4.1 (`versionCode 7`)
+Current version: **1.6.0** (`versionCode 12`) — Recents rows are one
+number + one direction + one day (incoming and outgoing never sum),
+archive catalog with per-number day/week/month/year insights, dialpad
+swipe-up/scroll-to-hide. Before it, 1.5.2 grouped Recents by number
+with separate Phone entry; 1.5.0/1.5.1 fixed backup restore, saving
+numbers, account cloud backup on Render, and incoming-call alerts;
+1.4.2 fixed the call screen (no duplicated audio-route control,
+centered icon, deep vignette, proximity blanking, quiet ongoing-call
+notification with incoming-only heads-up banner). 1.4.1 (`versionCode 7`)
 — Icon H launcher/default
 avatar/branding in light+dark variants, accent-recoloured in-app exactly
 and on the home screen via preset activity-aliases (custom accents map

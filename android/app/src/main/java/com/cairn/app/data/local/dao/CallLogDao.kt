@@ -161,7 +161,8 @@ interface CallLogDao {
                cl.normalizedNumber AS normalizedNumber,
                cl.normalizedNumber AS groupKey,
                1 AS groupCount,
-               CASE WHEN cl.callType IN ('MISSED', 'REJECTED') THEN 1 ELSE 0 END AS missedCount
+               CASE WHEN cl.callType IN ('MISSED', 'REJECTED') THEN 1 ELSE 0 END AS missedCount,
+               '' AS groupDay
         FROM call_logs cl LEFT JOIN contacts c ON c.id = cl.contactId
         ORDER BY cl.timestampEpoch DESC, cl.id DESC
     """)
@@ -179,7 +180,8 @@ interface CallLogDao {
                cl.normalizedNumber AS normalizedNumber,
                cl.normalizedNumber AS groupKey,
                1 AS groupCount,
-               CASE WHEN cl.callType IN ('MISSED', 'REJECTED') THEN 1 ELSE 0 END AS missedCount
+               CASE WHEN cl.callType IN ('MISSED', 'REJECTED') THEN 1 ELSE 0 END AS missedCount,
+               '' AS groupDay
         FROM call_logs cl LEFT JOIN contacts c ON c.id = cl.contactId
         WHERE cl.callType = :type
         ORDER BY cl.timestampEpoch DESC, cl.id DESC
@@ -198,7 +200,8 @@ interface CallLogDao {
                cl.normalizedNumber AS normalizedNumber,
                cl.normalizedNumber AS groupKey,
                1 AS groupCount,
-               CASE WHEN cl.callType IN ('MISSED', 'REJECTED') THEN 1 ELSE 0 END AS missedCount
+               CASE WHEN cl.callType IN ('MISSED', 'REJECTED') THEN 1 ELSE 0 END AS missedCount,
+               '' AS groupDay
         FROM call_logs cl LEFT JOIN contacts c ON c.id = cl.contactId
         ORDER BY cl.timestampEpoch DESC, cl.id DESC LIMIT :limit
     """)
@@ -216,7 +219,8 @@ interface CallLogDao {
                cl.normalizedNumber AS normalizedNumber,
                cl.normalizedNumber AS groupKey,
                1 AS groupCount,
-               CASE WHEN cl.callType IN ('MISSED', 'REJECTED') THEN 1 ELSE 0 END AS missedCount
+               CASE WHEN cl.callType IN ('MISSED', 'REJECTED') THEN 1 ELSE 0 END AS missedCount,
+               '' AS groupDay
         FROM call_logs cl LEFT JOIN contacts c ON c.id = cl.contactId
         WHERE cl.callType IN ('MISSED', 'REJECTED')
         ORDER BY cl.timestampEpoch DESC, cl.id DESC
@@ -226,7 +230,9 @@ interface CallLogDao {
     @Query("SELECT COUNT(*) FROM call_logs WHERE callType IN ('MISSED','REJECTED') AND timestampEpoch >= :sinceEpoch")
     fun observeMissedCountSince(sinceEpoch: Long): Flow<Int>
 
-    // ---- 1.5.2 grouped Recents: one row per number with a count ----
+    // ---- Grouped Recents: one row per number + direction + local day ----
+    // v1.6.0 (Akinade's correction): directions are never summed —
+    // incoming x10 today and one outgoing call today are two rows.
     // The group-key CASE mirrors RecentsGrouping.canonicalKey: Nigerian
     // +234/00234/234/0 forms and the bare 10-digit national form are one
     // number; withheld/private numbers catalog together. Grouping runs
@@ -252,6 +258,35 @@ interface CallLogDao {
     /** Delete a whole catalog group from the archive (undo restores the rows). */
     @Query("DELETE FROM call_logs WHERE " + GROUP_KEY_PLAIN + " = :groupKey")
     suspend fun deleteGroup(groupKey: String): Int
+
+
+    /** Calls in one Recents row: same number, same direction, same local day. */
+    @Query(
+        "SELECT * FROM call_logs WHERE " + GROUP_KEY_PLAIN + " = :groupKey " +
+            "AND callType = :type " +
+            "AND date(timestampEpoch / 1000, 'unixepoch', 'localtime') = :day " +
+            "ORDER BY timestampEpoch DESC, id DESC"
+    )
+    suspend fun getDayDirectionGroupCalls(
+        groupKey: String, type: CallType, day: String
+    ): List<CallLogEntity>
+
+    /** Delete only one Recents row's calls (number+direction+day); undo restores. */
+    @Query(
+        "DELETE FROM call_logs WHERE " + GROUP_KEY_PLAIN + " = :groupKey " +
+            "AND callType = :type " +
+            "AND date(timestampEpoch / 1000, 'unixepoch', 'localtime') = :day"
+    )
+    suspend fun deleteDayDirectionGroup(
+        groupKey: String, type: CallType, day: String
+    ): Int
+
+    /**
+     * Archive catalog: every number with archived calls, one entry each,
+     * with the exact direction split. Latest call supplies name/number.
+     */
+    @Query(CATALOG_QUERY)
+    fun observeCatalog(): Flow<List<CatalogEntry>>
 
     /** Undo path for group delete: restores the exact archived rows. */
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -321,18 +356,20 @@ private const val GROUPED_SELECT = """
            latest.normalizedNumber AS normalizedNumber,
            latest.groupKey AS groupKey,
            latest.groupCount AS groupCount,
-           latest.missedCount AS missedCount
+           latest.missedCount AS missedCount,
+           latest.groupDay AS groupDay
     FROM (
         SELECT cl.*, COUNT(*) AS groupCount,
                SUM(CASE WHEN cl.callType IN ('MISSED', 'REJECTED')
                         THEN 1 ELSE 0 END) AS missedCount,
                MAX(cl.timestampEpoch) AS latestEpoch,
+               date(cl.timestampEpoch / 1000, 'unixepoch', 'localtime') AS groupDay,
                (""" + GROUP_KEY_CL + """) AS groupKey
         FROM call_logs cl
 """
 
 private const val GROUPED_TAIL = """
-        GROUP BY groupKey
+        GROUP BY groupKey, cl.callType, groupDay
     ) latest LEFT JOIN contacts c ON c.id = latest.contactId
     ORDER BY latest.timestampEpoch DESC, latest.id DESC
 """
@@ -364,8 +401,10 @@ data class CallSummary(
     val groupKey: String = "",
     /** Calls cataloged into this row (1 = single call, no count chip). */
     val groupCount: Int = 1,
-    /** Missed/rejected calls inside the group, for the row's missed indicator. */
-    val missedCount: Int = 0
+    /** Missed/rejected calls inside the group (groupCount on a missed row). */
+    val missedCount: Int = 0,
+    /** Local calendar day (yyyy-MM-dd) of a grouped row; empty when ungrouped. */
+    val groupDay: String = ""
 ) {
     val displayName: String
         get() = contactDisplayName?.takeIf { it.isNotBlank() }
@@ -375,3 +414,71 @@ data class CallSummary(
 
 data class ContactCallCount(val contactId: Long, val cnt: Int)
 data class PeriodCount(val period: String, val cnt: Int)
+
+private const val CATALOG_QUERY = """
+    SELECT latest.groupKey AS groupKey,
+           latest.id AS latestCallId,
+           latest.contactId AS contactId,
+           latest.rawNumber AS rawNumber,
+           latest.contactNameSnapshot AS contactNameSnapshot,
+           c.displayName AS contactDisplayName,
+           c.photoUri AS photoUri,
+           COALESCE(c.isFavorite, 0) AS isFavorite,
+           latest.totalCount AS totalCount,
+           latest.incomingCount AS incomingCount,
+           latest.outgoingCount AS outgoingCount,
+           latest.missedCount AS missedCount,
+           latest.rejectedCount AS rejectedCount,
+           latest.blockedCount AS blockedCount,
+           latest.unknownCount AS unknownCount,
+           latest.timestampEpoch AS lastTimestampEpoch,
+           latest.totalDurationSeconds AS totalDurationSeconds
+    FROM (
+        SELECT cl.*, COUNT(*) AS totalCount,
+               CAST(SUM(CASE WHEN cl.callType = 'INCOMING' THEN 1 ELSE 0 END)
+                    AS INTEGER) AS incomingCount,
+               CAST(SUM(CASE WHEN cl.callType = 'OUTGOING' THEN 1 ELSE 0 END)
+                    AS INTEGER) AS outgoingCount,
+               CAST(SUM(CASE WHEN cl.callType = 'MISSED' THEN 1 ELSE 0 END)
+                    AS INTEGER) AS missedCount,
+               CAST(SUM(CASE WHEN cl.callType = 'REJECTED' THEN 1 ELSE 0 END)
+                    AS INTEGER) AS rejectedCount,
+               CAST(SUM(CASE WHEN cl.callType = 'BLOCKED' THEN 1 ELSE 0 END)
+                    AS INTEGER) AS blockedCount,
+               CAST(SUM(CASE WHEN cl.callType = 'UNKNOWN' THEN 1 ELSE 0 END)
+                    AS INTEGER) AS unknownCount,
+               CAST(COALESCE(SUM(cl.durationSeconds), 0) AS INTEGER)
+                    AS totalDurationSeconds,
+               MAX(cl.timestampEpoch) AS latestEpoch,
+               (""" + GROUP_KEY_CL + """) AS groupKey
+        FROM call_logs cl
+        GROUP BY groupKey
+    ) latest LEFT JOIN contacts c ON c.id = latest.contactId
+    ORDER BY latest.timestampEpoch DESC, latest.id DESC
+"""
+
+/** One archive-catalog entry: a number and its exact direction split. */
+data class CatalogEntry(
+    val groupKey: String,
+    val latestCallId: Long,
+    val contactId: Long?,
+    val rawNumber: String,
+    val contactNameSnapshot: String?,
+    val contactDisplayName: String?,
+    val photoUri: String?,
+    val isFavorite: Boolean,
+    val totalCount: Int,
+    val incomingCount: Int,
+    val outgoingCount: Int,
+    val missedCount: Int,
+    val rejectedCount: Int,
+    val blockedCount: Int,
+    val unknownCount: Int,
+    val lastTimestampEpoch: Long,
+    val totalDurationSeconds: Int
+) {
+    val displayName: String
+        get() = contactDisplayName?.takeIf { it.isNotBlank() }
+            ?: contactNameSnapshot?.takeIf { it.isNotBlank() }
+            ?: rawNumber
+}
